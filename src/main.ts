@@ -11,6 +11,8 @@ import { createHud } from './core/hud';
 import { TIERS, pickTier, adapt, type Tier } from './core/quality';
 import { newFlight, stepFlight, speedOf } from './flight';
 import { sunAt } from './sun';
+import { createBeing } from './being';
+import { stepCarve, tryLand, jump, attach } from './carve';
 import { heightAt, colorAt, VALLEY_Z, LAKE_R, GORGE_Z } from './terrain';
 
 let tier: Tier = pickTier();
@@ -71,10 +73,7 @@ dir.position.set(-0.3, 0.6, -1).multiplyScalar(1000); // light comes from the va
 scene.add(dir);
 
 const spectrum = new Spectrum();
-const beingMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-const being = new THREE.Mesh(new THREE.CapsuleGeometry(0.25, 2.0, 4, 8), beingMat);
-being.scale.setScalar(1.4); // readable at distance in the greybox
-scene.add(being);
+const being = createBeing(scene);
 
 // Lake: a bright disc plus a soft additive glow so it always shines, even as a speck.
 const lakeY = 3;
@@ -122,17 +121,24 @@ const bus = new Bus();
 bus.on('spectrum', (e) => spectrum.trigger(e));
 
 const flight = newFlight();
-flight.x = 0; flight.z = 0; flight.y = heightAt(0, 0) + 30; // on the summit
-flight.vz = -30; flight.vy = 0;
+flight.x = 0; flight.z = 0; flight.vx = 0; flight.vy = 0; flight.vz = -14; // on the summit, pushing off
+attach(flight, heightAt);
 const read = createInput();
-let prevPitchIn = 0;
+let prevPitchIn = 0, prevFlare = false;
 
 function step(dt: number) {
   const c = read();
-  stepFlight(flight, -c.pitch, c.roll, c.flare, dt);
-  // Ground: skim, never pass through. Greybox collision, Astra replaces with Rapier.
-  const ground = heightAt(flight.x, flight.z) + 8;
-  if (flight.y < ground) { flight.y = ground; if (flight.vy < 0) flight.vy = 0; }
+  if (flight.grounded) {
+    if (c.flare && !prevFlare) jump(flight);          // press to hop off the surface
+    else stepCarve(flight, c.roll, false, dt, heightAt);
+  }
+  if (!flight.grounded) {
+    stepFlight(flight, -c.pitch, c.roll, c.flare, dt);
+    tryLand(flight, heightAt);
+    const rock = heightAt(flight.x, flight.z) + 8;     // never pass through terrain
+    if (flight.y < rock) flight.y = rock;
+  }
+  prevFlare = c.flare;
   if (c.flare) bus.emit('spectrum', 'updraft');
   else if (c.pitch < -0.5 && prevPitchIn >= -0.5) bus.emit('spectrum', 'dive');
   else if (Math.abs(c.pitch) < 0.2 && Math.abs(c.roll) < 0.2) bus.emit('spectrum', 'rest');
@@ -142,10 +148,12 @@ function step(dt: number) {
 
 let backend = '?';
 let progress = 0;
-const hud = createHud(() => `${backend} ${tier} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
+const hud = createHud(() => `${backend} ${tier} ${flight.grounded ? 'carve' : 'air'} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
 let frames = 0, acc = 0, lastT = performance.now();
 const tmp = new THREE.Vector3();
+let prevRender = performance.now();
 function render() {
+  const nowR = performance.now(); const rdt = Math.min(0.05, (nowR - prevRender) / 1000); prevRender = nowR;
   // Progress p is distance toward the lake, not altitude: the reveal is slow and steady.
   progress = Math.min(1, Math.max(0, -flight.z / -VALLEY_Z));
   const sun = sunAt(progress);
@@ -160,13 +168,11 @@ function render() {
   glow.material.color.setRGB(...sun.color);
   glow.scale.setScalar(1800 + 3000 * progress);
 
-  being.position.set(flight.x, flight.y, flight.z);
-  being.rotation.set(flight.pitch, flight.yaw, flight.roll);
-  const [r, g, b] = spectrum.toRGB();
-  beingMat.color.setRGB(r, g, b);
+  being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
+    grounded: flight.grounded, speed: speedOf(flight) }, rdt, spectrum.toRGB());
 
   // Camera: behind and above, pitched down so the lake sits in the upper part of the frame.
-  const back = 36, up = 22;
+  const back = 30, up = 16;
   camera.position.set(flight.x + Math.sin(flight.yaw) * back, flight.y + up, flight.z + Math.cos(flight.yaw) * back);
   const toLake = Math.atan2(lakeY - flight.y, Math.hypot(flight.x, flight.z - VALLEY_Z)); // negative when lake is below
   const camPitch = Math.max(-0.75, Math.min(0.12, toLake - 0.3));

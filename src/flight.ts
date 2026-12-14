@@ -3,6 +3,7 @@ export interface Flight {
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   yaw: number; pitch: number; roll: number;
+  grounded: boolean; // true while carving on a surface (see carve.ts)
 }
 
 export const G = 9.8;
@@ -11,7 +12,7 @@ export const DRAG = 0.0018;  // drag per speed^2
 export const MIN_SPEED = 6;
 
 export function newFlight(): Flight {
-  return { x: 0, y: 400, z: 0, vx: 0, vy: 0, vz: -30, yaw: 0, pitch: -0.15, roll: 0 };
+  return { x: 0, y: 400, z: 0, vx: 0, vy: 0, vz: -30, yaw: 0, pitch: -0.15, roll: 0, grounded: false };
 }
 
 /** pitchIn, rollIn in -1..1; positive pitchIn = nose up. */
