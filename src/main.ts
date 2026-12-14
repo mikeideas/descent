@@ -85,7 +85,7 @@ function addObstacle(o: number[]) {
   let nb = 0, ns = 0, seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   for (let tries = 0; tries < 40000 && (nb < boulder.count || ns < spire.count); tries++) {
-    const z = -80 - rnd() * 13800;
+    const z = -400 - rnd() * 13480; // keep the start clear: a boulder on the centre line stopped the rider at spawn
     const x = (rnd() - 0.5) * 2 * (150 + 1800 * rnd() * rnd()); // dense near the centre line, thinner outward
     const h = heightAt(x, z);
     if (rnd() < 0.8 && nb < boulder.count) {

@@ -1,4 +1,4 @@
-// The being of light: a tall, long-necked, long-armed figure with a flowing cloak of ribbons.
+// The being of light: a human-proportioned figure (about 7.5 heads tall, arms to mid-thigh) with a flowing cloak of ribbons.
 // Greybox geometry (primitives plus rope-simulated ribbons). Astra replaces the look, keeps update(state) as the interface.
 import * as THREE from 'three/webgpu';
 
@@ -30,18 +30,19 @@ export function createBeing(scene: THREE.Scene) {
   const add = (geo: THREE.BufferGeometry, parent: THREE.Object3D, x = 0, y = 0, z = 0) => {
     const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m;
   };
-  // Standing pose, hips at origin, +y up, facing -z.
-  add(new THREE.CapsuleGeometry(0.26, 1.5, 4, 10), body, 0, 0.95, 0);          // torso
-  add(new THREE.CylinderGeometry(0.07, 0.1, 1.0, 8), body, 0, 2.05, 0);       // long neck
-  add(new THREE.SphereGeometry(0.24, 14, 10), body, 0, 2.75, 0);              // head
-  add(new THREE.CapsuleGeometry(0.11, 1.5, 3, 8), body, -0.2, -0.75, 0);      // legs
-  add(new THREE.CapsuleGeometry(0.11, 1.5, 3, 8), body, 0.2, -0.75, 0);
+  // Standing pose, hips at origin, +y up, facing -z. Height 4.6 units, human proportions:
+  // feet -2.39, knees -1.1, shoulders +1.38, chin +1.66, head top +2.26; arm 2.0 long, shoulder width about 1.05.
+  const torso = add(new THREE.CapsuleGeometry(0.3, 0.8, 4, 12), body, 0, 0.7, 0); torso.scale.set(1.3, 1, 0.85);
+  add(new THREE.CylinderGeometry(0.11, 0.13, 0.3, 10), body, 0, 1.5, 0);          // neck
+  const head = add(new THREE.SphereGeometry(0.29, 16, 12), body, 0, 1.96, 0); head.scale.set(0.9, 1.12, 1); // head
+  add(new THREE.CapsuleGeometry(0.16, 2.05, 4, 10), body, -0.22, -1.2, 0);         // legs
+  add(new THREE.CapsuleGeometry(0.16, 2.05, 4, 10), body, 0.22, -1.2, 0);
   const armGeo = (sign: number) => {
-    const g = new THREE.CapsuleGeometry(0.07, 3.0, 3, 8); // very long arms
-    g.rotateZ(Math.PI / 2); g.translate(sign * 1.6, 0, 0); return g;
+    const g = new THREE.CapsuleGeometry(0.085, 1.83, 4, 8); // shoulder to fingertip 2.0
+    g.rotateZ(Math.PI / 2); g.translate(sign * 1.0, 0, 0); return g;
   };
   const armL = new THREE.Group(), armR = new THREE.Group();
-  armL.position.set(-0.32, 1.55, 0); armR.position.set(0.32, 1.55, 0);
+  armL.position.set(-0.52, 1.3, 0); armR.position.set(0.52, 1.3, 0);
   add(armGeo(-1), armL); add(armGeo(1), armR);
   body.add(armL, armR);
 
@@ -55,7 +56,7 @@ export function createBeing(scene: THREE.Scene) {
     map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false,
   }));
   halo.scale.setScalar(9);
-  body.add(halo); halo.position.set(0, 1.4, 0);
+  body.add(halo); halo.position.set(0, 0.5, 0);
 
   // Ribbons: shoulder streamers, a two-part cloak, and trailing arm tips.
   const ribbonMat = new THREE.MeshBasicMaterial({
@@ -63,12 +64,12 @@ export function createBeing(scene: THREE.Scene) {
   });
   const spec: Array<[number, number, number, number, number, number, number]> = [
     // ax, ay, az, points, seg, width, gain
-    [-0.32, 1.6, 0.1, 16, 1.1, 0.45, 1],
-    [0.32, 1.6, 0.1, 16, 1.1, 0.45, 1],
-    [-0.15, 1.4, 0.25, 14, 1.2, 0.8, 0.8],
-    [0.15, 1.4, 0.25, 14, 1.2, 0.8, 0.8],
-    [-3.1, 1.5, 0, 10, 0.9, 0.3, 1.2],
-    [3.1, 1.5, 0, 10, 0.9, 0.3, 1.2],
+    [-0.5, 1.35, 0.15, 16, 1.1, 0.45, 1],
+    [0.5, 1.35, 0.15, 16, 1.1, 0.45, 1],
+    [-0.25, 1.2, 0.3, 14, 1.2, 0.8, 0.8],
+    [0.25, 1.2, 0.3, 14, 1.2, 0.8, 0.8],
+    [-2.5, 1.3, 0, 10, 0.9, 0.3, 1.2],
+    [2.5, 1.3, 0, 10, 0.9, 0.3, 1.2],
   ];
   const ribbons: Ribbon[] = spec.map(([ax, ay, az, n, seg, width, gain]) => {
     const geo = new THREE.BufferGeometry();
@@ -92,9 +93,9 @@ export function createBeing(scene: THREE.Scene) {
     // Prone in the air (wingsuit), upright and leaning forward while carving.
     const k = Math.min(1, 6 * dt);
     prone += ((s.grounded ? 0 : 1) - prone) * k;
-    droop += ((s.grounded ? 0.95 : 0.12) - droop) * k;
+    droop += ((s.grounded ? 1.1 : 0.12) - droop) * k;
     body.rotation.x = -Math.PI / 2 * prone + (s.grounded ? 0.45 : 0);
-    body.position.y = s.grounded ? 0.35 : 0;
+    body.position.y = s.grounded ? 1.1 : 0; // upright: hips high enough that the feet meet the surface
     armL.rotation.z = droop; armR.rotation.z = -droop;
     armL.rotation.y = armR.rotation.y = 0;
     mat.color.setRGB(rgb[0], rgb[1], rgb[2]);
@@ -105,7 +106,7 @@ export function createBeing(scene: THREE.Scene) {
     for (const r of ribbons) {
       const isArm = Math.abs(r.anchor.x) > 2;
       tmp.copy(r.anchor);
-      if (isArm) { const sg = Math.sign(r.anchor.x); tmp.set(sg * 0.32 + sg * 2.9 * Math.cos(droop), 1.55 - 2.9 * Math.sin(droop), 0); }
+      if (isArm) { const sg = Math.sign(r.anchor.x); tmp.set(sg * (0.52 + 2.0 * Math.cos(droop)), 1.3 - 2.0 * Math.sin(droop), 0); }
       anchorW.copy(tmp); body.localToWorld(anchorW);
       if (!started) for (const p of r.pts) p.copy(anchorW);
       r.pts[0].copy(anchorW);
