@@ -68,6 +68,14 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
   mesh.count = n;
   scene.add(mesh);
 }
+// Obstacles for collision: [x, y, z, radius, kind(0 boulder sphere, 1 spire column), top] in a coarse grid.
+const OB_CELL = 160;
+const obGrid = new Map<number, number[][]>();
+const obKey = (ix: number, iz: number) => (ix + 1000) * 4096 + (iz + 1000);
+function addObstacle(o: number[]) {
+  const ix = Math.floor(o[0] / OB_CELL), iz = Math.floor(o[2] / OB_CELL), key = obKey(ix, iz);
+  const cell = obGrid.get(key); if (cell) cell.push(o); else obGrid.set(key, [o]);
+}
 // Boulders and rock spires: near-field markers so speed and slope can be read against something, all the way down.
 {
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x8d877f, roughness: 1, flatShading: true });
@@ -85,10 +93,12 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
       e.set(rnd() * 3, rnd() * 6, rnd() * 3); q.setFromEuler(e);
       p.set(x, h + k * 0.3, z); sc.set(k, k * (0.6 + rnd() * 0.5), k * (0.8 + rnd() * 0.5));
       m.compose(p, q, sc); boulder.setMatrixAt(nb++, m);
+      addObstacle([x, h + k * 0.3, z, k * 0.95, 0, 0]);
     } else if (ns < spire.count) {
       const k = 6 + rnd() * rnd() * 45;
       q.identity(); p.set(x, h + k * 1.2, z); sc.set(k * 0.35, k, k * 0.35);
       m.compose(p, q, sc); spire.setMatrixAt(ns++, m);
+      addObstacle([x, h, z, k * 0.33, 1, h + k * 3.7]);
     }
   }
   boulder.count = nb; spire.count = ns;
@@ -202,6 +212,29 @@ const portrait = () => innerHeight > innerWidth * 1.05 && matchMedia('(pointer: 
 const syncRotate = () => { rotate.style.display = portrait() ? 'flex' : 'none'; };
 addEventListener('resize', syncRotate); addEventListener('orientationchange', syncRotate); syncRotate();
 
+const RIDER_R = 1.6;
+/** Push the rider out of rocks, kill the speed that went into them, and scrape a little off the rest. */
+function collide(f: typeof flight) {
+  const cx = Math.floor(f.x / OB_CELL), cz = Math.floor(f.z / OB_CELL);
+  for (let ix = cx - 1; ix <= cx + 1; ix++) for (let iz = cz - 1; iz <= cz + 1; iz++) {
+    const cell = obGrid.get(obKey(ix, iz)); if (!cell) continue;
+    for (const o of cell) {
+      let dx = f.x - o[0], dy = f.y - o[1], dz = f.z - o[2];
+      if (o[4] === 1) { if (f.y > o[5] + RIDER_R || f.y < o[1] - 2) continue; dy = 0; }
+      const d = Math.hypot(dx, dy, dz), reach = o[3] + RIDER_R;
+      if (d >= reach) continue;
+      const inv = d > 1e-4 ? 1 / d : 0;
+      const nx = d > 1e-4 ? dx * inv : 1, ny = dy * inv, nz = dz * inv;
+      f.x = o[0] + nx * reach; f.z = o[2] + nz * reach;
+      if (o[4] === 0) f.y = o[1] + ny * reach;
+      const vn = f.vx * nx + f.vy * ny + f.vz * nz;
+      if (vn < 0) { f.vx -= 1.3 * vn * nx; f.vy -= 1.3 * vn * ny; f.vz -= 1.3 * vn * nz; }
+      f.vx *= 0.85; f.vz *= 0.85;
+      if (f.grounded) { f.yaw = Math.atan2(-f.vx, -f.vz); f.vy = 0; }
+    }
+  }
+}
+
 function step(dt: number) {
   if (portrait()) return;
   const c = read();
@@ -215,6 +248,7 @@ function step(dt: number) {
     const rock = heightAt(flight.x, flight.z) + 8;     // never pass through terrain
     if (flight.y < rock) flight.y = rock;
   }
+  collide(flight);
   prevFlare = c.flare;
   if (c.flare) bus.emit('spectrum', 'updraft');
   else if (c.pitch < -0.5 && prevPitchIn >= -0.5) bus.emit('spectrum', 'dive');

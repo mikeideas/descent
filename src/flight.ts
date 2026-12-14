@@ -22,7 +22,7 @@ export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: bo
   const targetRoll = rollIn * 0.9;
   f.pitch += (targetPitch - f.pitch) * Math.min(1, 2.2 * dt);
   f.roll += (targetRoll - f.roll) * Math.min(1, 2.8 * dt);
-  f.yaw += -Math.sin(f.roll) * 0.9 * dt;
+  f.yaw += -Math.sin(f.roll) * 2.0 * dt;
 
   const speed = Math.hypot(f.vx, f.vy, f.vz) || 1e-6;
   // Body-forward vector from yaw/pitch.
