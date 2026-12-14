@@ -58,7 +58,8 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
   for (let tries = 0; tries < count * 12 && n < count; tries++) {
     const x = (rnd() - 0.5) * 6000, z = -300 - rnd() * 14000;
     const h = heightAt(x, z);
-    if (h < 120 || h > 1500) continue;
+    if (h < 120 || h > 2400) continue;
+    if (h > 1500 && rnd() > 0.25) continue;
     const k = 0.7 + rnd() * 1.8;
     p.set(x, h, z); s.set(k, k * (0.8 + rnd() * 1.2), k);
     m.compose(p, q, s);
@@ -66,6 +67,32 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
   }
   mesh.count = n;
   scene.add(mesh);
+}
+// Boulders and rock spires: near-field markers so speed and slope can be read against something, all the way down.
+{
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0x8d877f, roughness: 1, flatShading: true });
+  const boulder = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), rockMat, tier === 'low' ? 1800 : 3500);
+  const spire = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 5, 5), rockMat, tier === 'low' ? 250 : 500);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
+  let nb = 0, ns = 0, seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let tries = 0; tries < 40000 && (nb < boulder.count || ns < spire.count); tries++) {
+    const z = -80 - rnd() * 13800;
+    const x = (rnd() - 0.5) * 2 * (150 + 1800 * rnd() * rnd()); // dense near the centre line, thinner outward
+    const h = heightAt(x, z);
+    if (rnd() < 0.8 && nb < boulder.count) {
+      const k = 3 + rnd() * rnd() * 24;
+      e.set(rnd() * 3, rnd() * 6, rnd() * 3); q.setFromEuler(e);
+      p.set(x, h + k * 0.3, z); sc.set(k, k * (0.6 + rnd() * 0.5), k * (0.8 + rnd() * 0.5));
+      m.compose(p, q, sc); boulder.setMatrixAt(nb++, m);
+    } else if (ns < spire.count) {
+      const k = 6 + rnd() * rnd() * 45;
+      q.identity(); p.set(x, h + k * 1.2, z); sc.set(k * 0.35, k, k * 0.35);
+      m.compose(p, q, sc); spire.setMatrixAt(ns++, m);
+    }
+  }
+  boulder.count = nb; spire.count = ns;
+  scene.add(boulder, spire);
 }
 scene.add(new THREE.HemisphereLight(0xdfe9f0, 0x3b3a2c, 1.1));
 const dir = new THREE.DirectionalLight(0xfff0d8, 1.6);
@@ -117,6 +144,44 @@ river.rotation.x = -Math.PI / 2;
 river.position.set(0, lakeY, VALLEY_Z - 3500);
 scene.add(river);
 
+// Wind streaks: thin slivers that stream past the rider, stretched along the motion. Speed you can see.
+const STREAKS = tier === 'low' ? 160 : 320;
+const streakMesh = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.07, 0.07, 1),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }),
+  STREAKS,
+);
+streakMesh.frustumCulled = false;
+scene.add(streakMesh);
+const streakPos = new Float32Array(STREAKS * 3);
+{ let sd = 3; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647 - 0.5; };
+  for (let i = 0; i < STREAKS; i++) { streakPos[i * 3] = r() * 160; streakPos[i * 3 + 1] = r() * 90; streakPos[i * 3 + 2] = r() * 260; } }
+const sM = new THREE.Matrix4(), sQ = new THREE.Quaternion(), sP = new THREE.Vector3(), sS = new THREE.Vector3(), sFwd = new THREE.Vector3(), sAxis = new THREE.Vector3(0, 0, -1);
+function updateStreaks(dt: number) {
+  const sp = speedOf(flight);
+  sFwd.set(flight.vx, flight.vy, flight.vz);
+  if (sFwd.lengthSq() < 1e-4) { streakMesh.count = 0; return; }
+  sFwd.normalize();
+  sQ.setFromUnitVectors(sAxis, sFwd);
+  streakMesh.count = STREAKS;
+  const len = Math.min(18, 0.5 + sp * 0.2);
+  for (let i = 0; i < STREAKS; i++) {
+    // Each streak lives in a box around the rider; it slides backwards relative to the rider and wraps to the front.
+    let z = streakPos[i * 3 + 2] - sp * dt * 1.0;
+    if (z < -130) z += 260;
+    streakPos[i * 3 + 2] = z;
+    // Box axes follow the heading so streaks stay in front of and around the camera.
+    const lx = streakPos[i * 3], ly = streakPos[i * 3 + 1] - 25;
+    const cy = Math.cos(flight.yaw), sy = Math.sin(flight.yaw);
+    sP.set(flight.x + lx * cy + (-z) * (-sy) * -1 + 0, flight.y + ly, flight.z - lx * sy + (-z) * (-cy) * -1);
+    sS.set(1, 1, len * (0.4 + (i % 5) * 0.2));
+    sM.compose(sP, sQ, sS);
+    streakMesh.setMatrixAt(i, sM);
+  }
+  streakMesh.instanceMatrix.needsUpdate = true;
+  (streakMesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.55, Math.max(0, (sp - 18) / 60));
+}
+
 const bus = new Bus();
 bus.on('spectrum', (e) => spectrum.trigger(e));
 
@@ -126,7 +191,19 @@ attach(flight, heightAt);
 const read = createInput();
 let prevPitchIn = 0, prevFlare = false;
 
+// Landscape only: ask for the orientation lock where the browser allows it, otherwise pause behind a rotate prompt.
+try { (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')?.catch(() => {}); } catch { /* not supported */ }
+const rotate = document.createElement('div');
+rotate.style.cssText = 'position:fixed;inset:0;z-index:9;display:none;align-items:center;justify-content:center;flex-direction:column;' +
+  'background:#0b0f0d;color:#f4efe0;font:600 18px system-ui;letter-spacing:.04em;text-align:center;gap:14px';
+rotate.innerHTML = '<div style="font-size:44px;transform:rotate(90deg)">&#9645;</div><div>Turn your phone sideways to play</div>';
+document.body.appendChild(rotate);
+const portrait = () => innerHeight > innerWidth * 1.05 && matchMedia('(pointer: coarse)').matches;
+const syncRotate = () => { rotate.style.display = portrait() ? 'flex' : 'none'; };
+addEventListener('resize', syncRotate); addEventListener('orientationchange', syncRotate); syncRotate();
+
 function step(dt: number) {
+  if (portrait()) return;
   const c = read();
   if (flight.grounded) {
     if (c.flare && !prevFlare) jump(flight);          // press to hop off the surface
@@ -178,6 +255,9 @@ function render() {
   const camPitch = Math.max(-0.75, Math.min(0.12, toLake - 0.3));
   tmp.set(-Math.sin(flight.yaw) * Math.cos(camPitch), Math.sin(camPitch), -Math.cos(flight.yaw) * Math.cos(camPitch));
   camera.lookAt(camera.position.x + tmp.x * 100, camera.position.y + tmp.y * 100, camera.position.z + tmp.z * 100);
+  const fov = 55 + Math.min(22, Math.max(0, speedOf(flight) - 25) * 0.3);
+  if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
+  updateStreaks(rdt);
   renderer.render(scene, camera);
   hud();
 

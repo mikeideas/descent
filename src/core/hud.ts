@@ -11,7 +11,7 @@ export function createHud(info: () => string) {
   document.body.appendChild(el);
 
   const btn = document.createElement('button');
-  btn.style.cssText = 'position:fixed;left:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:3;font:13px system-ui;' +
+  btn.style.cssText = 'position:fixed;right:8px;top:calc(8px + env(safe-area-inset-top));z-index:3;font:13px system-ui;' +
     'padding:10px 14px;border-radius:10px;border:1px solid #f4efe055;background:#0b0f0dcc;color:#f4efe0';
   document.body.appendChild(btn);
 
