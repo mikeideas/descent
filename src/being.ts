@@ -45,6 +45,13 @@ export function createBeing(scene: THREE.Scene) {
   armL.position.set(-0.52, 1.3, 0); armR.position.set(0.52, 1.3, 0);
   add(armGeo(-1), armL); add(armGeo(1), armR);
   body.add(armL, armR);
+  body.rotation.order = 'YXZ';
+  // Surfboard: only while riding the surface. Rider stands side-on to the travel direction.
+  const boardMat = new THREE.MeshBasicMaterial({ color: 0xf4efe0 });
+  const boardGeo = new THREE.CapsuleGeometry(0.5, 3.6, 4, 12); boardGeo.rotateX(Math.PI / 2);
+  const board = new THREE.Mesh(boardGeo, boardMat); board.scale.set(1, 0.16, 1); board.position.y = -1.22;
+  board.visible = false; root.add(board);
+  let stance = 0, boardK = 0;
 
   // Soft halo so the figure reads as light.
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -96,6 +103,10 @@ export function createBeing(scene: THREE.Scene) {
     droop += ((s.grounded ? 1.1 : 0.12) - droop) * k;
     body.rotation.x = -Math.PI / 2 * prone + (s.grounded ? 0.45 : 0);
     body.position.y = s.grounded ? 1.1 : 0; // upright: hips high enough that the feet meet the surface
+    stance += ((s.grounded ? 1.25 : 0) - stance) * k;
+    body.rotation.y = stance;
+    boardK += ((s.grounded ? 1 : 0) - boardK) * k;
+    board.visible = boardK > 0.05; board.scale.set(boardK, 0.16, boardK);
     armL.rotation.z = droop; armR.rotation.z = -droop;
     armL.rotation.y = armR.rotation.y = 0;
     mat.color.setRGB(rgb[0], rgb[1], rgb[2]);

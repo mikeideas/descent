@@ -1,5 +1,5 @@
 // Keyboard, gamepad and on-screen touch controls to two analog axes (pitch, roll) and a flare/hop button.
-// Touch: a fixed stick at bottom left (drag up = nose up, left/right = steer), a big button at bottom right
+// Touch: a floating stick anywhere in the left half (appears under the thumb) (drag up = nose up, left/right = steer), a big button at bottom right
 // (tap = hop from the surface, hold = flare in the air). Controls are shown only on touch devices.
 export interface Controls { pitch: number; roll: number; flare: boolean }
 
@@ -16,30 +16,41 @@ export function createInput() {
   const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   if (touch) {
     const css = (el: HTMLElement, s: string) => { el.style.cssText = s; return el; };
-    const pad = 'calc(22px + env(safe-area-inset-bottom))', side = 'calc(22px + env(safe-area-inset-left))';
-    const base = css(document.createElement('div'),
-      `position:fixed;left:${side};bottom:${pad};width:${SIZE}px;height:${SIZE}px;border-radius:50%;` +
-      'background:rgba(244,239,224,0.12);border:2px solid rgba(244,239,224,0.35);touch-action:none;z-index:3');
+    const pad = 'calc(22px + env(safe-area-inset-bottom))';
+    // Floating stick (Sky style): the whole left half of the screen is the move zone. The stick appears where the thumb lands.
+    const ring = css(document.createElement('div'),
+      `position:fixed;left:0;top:0;width:${SIZE}px;height:${SIZE}px;border-radius:50%;display:none;` +
+      'background:rgba(244,239,224,0.12);border:2px solid rgba(244,239,224,0.35);pointer-events:none;z-index:3');
     const knob = css(document.createElement('div'),
       `position:absolute;left:${(SIZE - KNOB) / 2}px;top:${(SIZE - KNOB) / 2}px;width:${KNOB}px;height:${KNOB}px;border-radius:50%;` +
       'background:rgba(244,239,224,0.55);pointer-events:none');
-    base.appendChild(knob);
-    document.body.appendChild(base);
+    ring.appendChild(knob);
+    const zone = css(document.createElement('div'),
+      'position:fixed;left:0;top:0;width:50vw;height:100vh;touch-action:none;z-index:2;-webkit-user-select:none;user-select:none');
+    document.body.append(zone, ring);
 
-    let stickId = -1;
+    let stickId = -1, ox = 0, oy = 0;
     const move = (e: PointerEvent) => {
-      const r = base.getBoundingClientRect();
-      let dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+      let dx = e.clientX - ox, dy = e.clientY - oy;
       const m = Math.hypot(dx, dy);
       if (m > R) { dx = (dx / m) * R; dy = (dy / m) * R; }
       sx = dx / R; sy = dy / R;
       knob.style.transform = `translate(${dx}px,${dy}px)`;
     };
-    const release = () => { stickId = -1; sx = sy = 0; knob.style.transform = ''; };
-    base.addEventListener('pointerdown', (e) => { stickId = e.pointerId; base.setPointerCapture(e.pointerId); move(e); e.preventDefault(); });
-    base.addEventListener('pointermove', (e) => { if (e.pointerId === stickId) move(e); });
-    base.addEventListener('pointerup', release);
-    base.addEventListener('pointercancel', release);
+    const release = (e: PointerEvent) => {
+      if (e.pointerId !== stickId) return;
+      stickId = -1; sx = sy = 0; knob.style.transform = ''; ring.style.display = 'none';
+    };
+    zone.addEventListener('pointerdown', (e) => {
+      if (stickId !== -1) return;
+      stickId = e.pointerId; zone.setPointerCapture(e.pointerId);
+      ox = e.clientX; oy = e.clientY;
+      ring.style.left = `${ox - SIZE / 2}px`; ring.style.top = `${oy - SIZE / 2}px`; ring.style.display = 'block';
+      move(e); e.preventDefault();
+    });
+    zone.addEventListener('pointermove', (e) => { if (e.pointerId === stickId) move(e); });
+    zone.addEventListener('pointerup', release);
+    zone.addEventListener('pointercancel', release);
 
     const btn = css(document.createElement('div'),
       `position:fixed;right:calc(22px + env(safe-area-inset-right));bottom:${pad};width:${SIZE - 20}px;height:${SIZE - 20}px;border-radius:50%;` +
