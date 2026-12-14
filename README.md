@@ -9,7 +9,7 @@ A silent wingsuit descent through a vast mountain range toward a distant valley.
 - `docs/SKY-LITMUS.md`: Sky: Children of the Light as litmus test (facts and lessons)
 - `docs/SHIP-PATH.md`: ranked ship plan (architecture, iOS, free hosting), 2026-12-14. Live doc: https://claude.ai/artifact/SWCKhTGbkvbe3ca4txmaLn
 - `docs/RESEARCH.md`: the build research library (about 140 links, free path to an app). Live doc: https://claude.ai/artifact/PjNeRcnU9NEZ7s3Qhgo7s4
-- `docs/REFERENCES.md`: notes from Journey, STORROR and the painter lookup. No images stored.
+- `docs/MOVEMENT-RESEARCH.md` (carve, surf, rapids; Steep, Pro Surfer), `docs/REFERENCES.md`: notes from Journey, STORROR and the painter lookup. No images stored.
 - `scripts/check-assets.mjs`: fails the build over 20,000 files or 25 MiB per file. `ci/deploy.yml`: copy to `.github/workflows/` in the game's own repo.
 - `wrangler.jsonc`: Cloudflare Workers static assets config. Not deployed yet.
 
