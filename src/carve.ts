@@ -1,7 +1,7 @@
 // Surface carving: the same body as flight, in contact with terrain. Pure and deterministic.
 // Gravity along the slope accelerates; steering turns the heading; the rider follows the ground and lifts off
 // when the surface falls away faster than gravity can follow (a lip). Landing hands back to carving.
-import { G, type Flight } from './flight';
+import { G, MAX_SPEED, type Flight } from './flight';
 
 export type Height = (x: number, z: number) => number;
 export const RIDE_HEIGHT = 1.2;
@@ -19,9 +19,9 @@ export function stepCarve(f: Flight, rollIn: number, brake: boolean, dt: number,
   const dx = -Math.sin(f.yaw), dz = -Math.cos(f.yaw);
   const sa = slopeAlong(h, f.x, f.z, dx, dz);          // rise per unit run along heading
   const along = -sa / Math.sqrt(1 + sa * sa);          // sin of downhill angle: positive when heading downhill
-  const drag = 0.0011 * s * s + 0.5 + (brake ? 9 : 0);
-  s = Math.min(120, Math.max(3, s + (G * along - drag) * dt));
-  f.yaw += -rollIn * 4.2 * Math.min(1.2, Math.max(0.5, s / 25)) * dt;
+  const drag = 0.0003 * s * s + 0.3 + (brake ? 9 : 0);
+  s = Math.min(MAX_SPEED, Math.max(3, s + (G * along - drag) * dt));
+  f.yaw += -rollIn * 3.2 * Math.min(1.2, Math.max(0.5, s / 25)) * dt;
   f.roll += (rollIn * 0.8 - f.roll) * Math.min(1, 6 * dt);
   f.pitch += (Math.atan(sa) - f.pitch) * Math.min(1, 8 * dt); // nose follows the ground
 

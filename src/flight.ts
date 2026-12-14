@@ -7,9 +7,10 @@ export interface Flight {
 }
 
 export const G = 9.8;
-export const LIFT = 0.006;   // lift per speed^2 (equilibrium ~40 units/s)
-export const DRAG = 0.0018;  // drag per speed^2
+export const LIFT = 0.0035;  // lift per speed^2 (equilibrium ~53 units/s)
+export const DRAG = 0.0008;  // drag per speed^2
 export const MIN_SPEED = 6;
+export const MAX_SPEED = 220;
 export const CEILING = 3500; // soft ceiling just above the summit
 
 export function newFlight(): Flight {
@@ -20,10 +21,10 @@ export function newFlight(): Flight {
 export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: boolean, dt: number): void {
   // Attitude eases toward input with lag (inertia).
   const targetPitch = -0.15 + pitchIn * 0.6 + (flare ? 0.4 : 0);
-  const targetRoll = rollIn * 1.15;
+  const targetRoll = rollIn * 1.0;
   f.pitch += (targetPitch - f.pitch) * Math.min(1, 2.2 * dt);
   f.roll += (targetRoll - f.roll) * Math.min(1, 4.5 * dt);
-  f.yaw += -Math.sin(f.roll) * 3.4 * dt;
+  f.yaw += -Math.sin(f.roll) * 2.6 * dt;
 
   const speed = Math.hypot(f.vx, f.vy, f.vz) || 1e-6;
   // Body-forward vector from yaw/pitch.
@@ -31,13 +32,13 @@ export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: bo
   const fy = Math.sin(f.pitch);
   const fz = -Math.cos(f.yaw) * Math.cos(f.pitch);
 
-  const lift = LIFT * speed * speed * (1 + f.pitch);
+  const lift = Math.min(LIFT * speed * speed * (1 + f.pitch), G * 0.75); // capped: gliding always sinks a little, never balloons
   const drag = DRAG * speed * speed * (flare ? 4 : 1);
 
   // Lift acts up; drag opposes velocity; thrust is gravity along the glide via forward projection.
   f.vy += (lift * Math.cos(f.roll) - G) * dt;
-  f.vx += (fx * G * 0.25 - (f.vx / speed) * drag) * dt;
-  f.vz += (fz * G * 0.25 - (f.vz / speed) * drag) * dt;
+  f.vx += (fx * G * 1.0 - (f.vx / speed) * drag) * dt;
+  f.vz += (fz * G * 1.0 - (f.vz / speed) * drag) * dt;
   f.vy += (-(f.vy / speed) * drag) * dt;
 
   // Direct vertical control: nose up climbs by trading speed for height, nose down dives and gains speed.
@@ -53,7 +54,7 @@ export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: bo
   if (f.y > CEILING && f.vy > 0) f.vy *= 0.9;
 
   const sp = speedOf(f);
-  if (sp > 120) { const k = 120 / sp; f.vx *= k; f.vy *= k; f.vz *= k; }
+  if (sp > MAX_SPEED) { const k = MAX_SPEED / sp; f.vx *= k; f.vy *= k; f.vz *= k; }
   f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
 }
 

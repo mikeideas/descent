@@ -174,7 +174,7 @@ function updateStreaks(dt: number) {
   sFwd.normalize();
   sQ.setFromUnitVectors(sAxis, sFwd);
   streakMesh.count = STREAKS;
-  const len = Math.min(18, 0.5 + sp * 0.2);
+  const len = Math.min(18, 0.5 + sp * 0.25);
   for (let i = 0; i < STREAKS; i++) {
     // Each streak lives in a box around the rider; it slides backwards relative to the rider and wraps to the front.
     let z = streakPos[i * 3 + 2] - sp * dt * 1.0;
@@ -189,7 +189,7 @@ function updateStreaks(dt: number) {
     streakMesh.setMatrixAt(i, sM);
   }
   streakMesh.instanceMatrix.needsUpdate = true;
-  (streakMesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.55, Math.max(0, (sp - 18) / 60));
+  (streakMesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.55, Math.max(0, (sp - 25) / 80));
 }
 
 const bus = new Bus();
@@ -294,7 +294,7 @@ function render() {
   const camPitch = Math.max(-0.75, Math.min(0.12, toLake - 0.3));
   tmp.set(-Math.sin(camYaw) * Math.cos(camPitch), Math.sin(camPitch), -Math.cos(camYaw) * Math.cos(camPitch));
   camera.lookAt(camera.position.x + tmp.x * 100, camera.position.y + tmp.y * 100, camera.position.z + tmp.z * 100);
-  const fov = 55 + Math.min(22, Math.max(0, speedOf(flight) - 25) * 0.3);
+  const fov = 55 + Math.min(30, Math.max(0, speedOf(flight) - 30) * 0.25);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
   updateStreaks(rdt);
   renderer.render(scene, camera);
