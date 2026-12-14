@@ -262,6 +262,7 @@ let progress = 0;
 const hud = createHud(() => `${backend} ${tier} ${flight.grounded ? 'carve' : 'air'} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
 let frames = 0, acc = 0, lastT = performance.now();
 const tmp = new THREE.Vector3();
+let camYaw = 0; // the camera follows the heading with lag, so turning swings the figure across the frame instead of orbiting the view
 let prevRender = performance.now();
 function render() {
   const nowR = performance.now(); const rdt = Math.min(0.05, (nowR - prevRender) / 1000); prevRender = nowR;
@@ -284,10 +285,14 @@ function render() {
 
   // Camera: behind and above, pitched down so the lake sits in the upper part of the frame.
   const back = 30, up = 16;
-  camera.position.set(flight.x + Math.sin(flight.yaw) * back, flight.y + up, flight.z + Math.cos(flight.yaw) * back);
+  let dYaw = Math.atan2(Math.sin(flight.yaw - camYaw), Math.cos(flight.yaw - camYaw));
+  dYaw = Math.max(-0.9, Math.min(0.9, dYaw));            // never lose sight of the figure
+  camYaw = flight.yaw - dYaw;
+  camYaw += dYaw * (1 - Math.exp(-1.6 * rdt));           // slow follow, Journey-style
+  camera.position.set(flight.x + Math.sin(camYaw) * back, flight.y + up, flight.z + Math.cos(camYaw) * back);
   const toLake = Math.atan2(lakeY - flight.y, Math.hypot(flight.x, flight.z - VALLEY_Z)); // negative when lake is below
   const camPitch = Math.max(-0.75, Math.min(0.12, toLake - 0.3));
-  tmp.set(-Math.sin(flight.yaw) * Math.cos(camPitch), Math.sin(camPitch), -Math.cos(flight.yaw) * Math.cos(camPitch));
+  tmp.set(-Math.sin(camYaw) * Math.cos(camPitch), Math.sin(camPitch), -Math.cos(camYaw) * Math.cos(camPitch));
   camera.lookAt(camera.position.x + tmp.x * 100, camera.position.y + tmp.y * 100, camera.position.z + tmp.z * 100);
   const fov = 55 + Math.min(22, Math.max(0, speedOf(flight) - 25) * 0.3);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }

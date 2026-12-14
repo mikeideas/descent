@@ -46,3 +46,5 @@ npm run build
 ## Composition rules (Michael, 2026-12-14)
 
 Start on the summit of an unimaginably massive mountain, travelling forward down the precipice. Far below, near top centre of the frame, the lake is a tiny shining speck that grows slowly and always shines. The sun beside it is big relative to the lake but never huge until the end. Progress is distance to the lake (`src/terrain.ts`, `src/main.ts`), not altitude. Known greybox gaps: terrain is nearly flat white, sun disc clipped by cliffs, no colossus, no spectrum body detail.
+
+- `docs/CONTROLS-RESEARCH.md`: Sky and Steep controls on phone, PC and gamepad; camera findings; proposed scheme (2026-12-14).

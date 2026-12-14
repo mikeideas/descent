@@ -58,7 +58,7 @@ export function createInput() {
   return (): Controls => {
     let pitch = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
     let roll = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
-    let flare = keys.has('Space') || flareHeld;
+    let flare = keys.has('Space') || keys.has('ShiftLeft') || keys.has('ShiftRight') || flareHeld;
     if (Math.abs(sx) > 0.08 || Math.abs(sy) > 0.08) { roll = sx; pitch = sy; }
     const gp = navigator.getGamepads?.()[0];
     if (gp) {
