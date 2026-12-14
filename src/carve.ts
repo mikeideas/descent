@@ -30,7 +30,7 @@ export function stepCarve(f: Flight, rollIn: number, brake: boolean, dt: number,
   const ground = h(x, z) + RIDE_HEIGHT;
   const vyGround = (ground - f.y) / dt;
   f.x = x; f.z = z; f.vx = nx * s; f.vz = nz * s;
-  if (s > 12 && vyGround < f.vy - G * dt * 0.6) {
+  if (s > 12 && vyGround < f.vy - G * dt * 1.0) {
     // The surface fell away faster than free fall: lift off, keep the old vertical velocity.
     f.grounded = false;
     f.y += f.vy * dt;
@@ -54,10 +54,16 @@ export function jump(f: Flight, power = 14): void { f.grounded = false; f.vy = M
 /** Call after a flight step: lands if at or below the surface. Returns true when it landed. */
 export function tryLand(f: Flight, h: Height): boolean {
   const ground = h(f.x, f.z) + RIDE_HEIGHT;
-  if (f.y > ground || f.vy > 4) return false;
-  const s = Math.hypot(f.vx, f.vz);
+  if (f.y > ground + 7 || f.vy > 4) return false; // the +7 matches the terrain clamp in main so a dive into a slope lands instead of hovering
+  const sh = Math.hypot(f.vx, f.vz);
   f.yaw = Math.atan2(-f.vx, -f.vz);
-  f.vx = -Math.sin(f.yaw) * s * 0.97; f.vz = -Math.cos(f.yaw) * s * 0.97;
+  // Keep the speed along the slope: the part of the velocity that runs with the surface carries over, only the part into it is lost.
+  const dx = sh > 1e-6 ? f.vx / sh : 0, dz = sh > 1e-6 ? f.vz / sh : -1;
+  const sa = slopeAlong(h, f.x, f.z, dx, dz);
+  const k = 1 / Math.sqrt(1 + sa * sa);
+  const vt = (f.vx * dx + f.vz * dz + f.vy * sa) * k;  // speed along the surface tangent
+  const s = Math.max(sh * 0.6, vt * k);                // horizontal share of that speed (no loss, so quick lift and land cycles cannot bleed speed)
+  f.vx = dx * s; f.vz = dz * s;
   attach(f, h);
   return true;
 }

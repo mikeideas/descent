@@ -50,7 +50,37 @@ Principles: one stick plus one button on every device (Sky's lesson); the camera
 3. Floating versus fixed stick: build a toggle and let Michael pick.
 4. Mouse: pointer-lock steering versus keyboard only. Defer until desktop playtest.
 
-## Sources
+## Round 2: Sky flight mechanics (2026-12-14)
+
+What the sources say (third-party guides and the developer FAQ; none give numeric speeds):
+- Two air modes. Hover (flight) mode is for climbing, descending and precise landings, with weaker forward motion. Glide mode is for distance: airplane-like, faster, harder for tight turns. Glide holds altitude well and can climb on wind.
+- In glide, pushing down dives and pushing up leaves the dive; in the mobile guide, slide up gains lift and slide down descends. Left/right steers. You always move forward.
+- Entering glide: a quick forward flick at near top speed, or the flight toggle. Exiting: a quick backward flick, except inside updraft zones that force hover.
+- Energy: each flap spends a cape wedge; recharge by touching light, creatures, clouds or friends. Tilting down then up gives a burst of glide speed, and flapping at that moment adds a boost.
+- Landing from a jump: switching to glide just before touchdown keeps vertical speed as horizontal speed. On slopes the avatar slides, so ground travel feels like surfing.
+- PC: Space jump, right mouse toggles flight/glide, W and S tilt in hover; PC players report that advanced tricks do not help there, and no in-game key remapping at the Steam launch.
+- Touch: the left half of the screen is the move zone (thumb slide is the direction), right thumb is the camera; settings include one or two hands, invert flight, flip sides.
+
+What it means for Descent:
+1. Keep one stick for pitch and bank, and make pitch real: up gains lift and slows, down dives and speeds up (done in v0.0.11 with the wingsuit model below).
+2. Carry slope speed through landings (done: tryLand keeps the along-slope speed and has no loss).
+3. Sky's touch zone is the whole left half with the origin where the thumb lands: build a floating stick next.
+4. A tap flap or burst on the right button is Sky's core air input; Descent has no energy, so add it only with a cooldown, and only if Michael wants it.
+
+## Wingsuit calculations (v0.0.11 flight model)
+
+Published studies of wingsuit aerodynamics: best lift-to-drag about 2.5 (up to about 3 in modern suits) at roughly 8 to 10 degrees angle of attack; stall somewhere between about 27 and 47 degrees depending on the study, with drag rising sharply toward stall; a flare trades airspeed for lift and can gain a little height, only briefly, and high-performance suits get a forward speed slingshot. A zoom climb is the same trade: kinetic energy into height with no thrust.
+
+Model (point mass, `src/flight.ts`): the stick sets angle of attack (neutral 3.5 degrees = steep, fast glide; pull to 27; push to about minus 7), lagged. Lift coefficient is linear (0.06 per degree) to a 32 degree stall, then falls. Drag coefficient is 0.12 plus 0.10 CL squared plus 0.6 sin squared of alpha. Lift acts perpendicular to the flight path. Gravity is 1.6x real for arcade speed, with the dynamic-pressure constant scaled to match. Near stall speed (under about 45 to 75 units/s) the wing unloads and the nose drops, so a pull-up can never turn into a hover. Banking turns the heading at up to 2.6 rad/s and costs a little speed.
+
+Measured in the headless sim: hands-off glide cruises at about 150 units/s on the steeper mountain; a held dive reaches 220; a pull from cruise zooms up then falls away; the whole centre-line descent takes about 2 minutes.
+
+## Sources (round 2)
+
+- Sky: huhulog.net Sky flying guide; gameplay.tips Sky controls FAQ; appgamer.com Sky how to play; steamcommunity.com guide 3645023517 (Move-Tech); thatgamecompany.helpshift.com FAQ 494 and 375; re-actor.net Sky tips; gameranx.com Sky beginner tips; steamcommunity.com Sky PC threads
+- Wingsuit: Ferguson, Washington University in St. Louis, CFD analysis of an idealized modern wingsuit (stall 12 degrees 2D, 47 degrees 3D, max CL 2.73); Sepahvand et al., An aerodynamic investigation of a Wingsuit (stall about 34 degrees, best L/D near 10 degrees); wind tunnel testing of a novel wingsuit design (CL max 2.4, L/D about 2.5); skydivemag.com wingsuit flare and speed-to-fly articles; base-book.com speed to fly; wikipedia.org Wingsuit flying and Zoom climb
+
+## Sources (round 1)
 
 - Sky: thatgamecompany.helpshift.com FAQ 494 (controller bindings) and 375 (two-handed mode, Flip Sides); gamezebo.com Sky review; appgamer.com Sky guide; destructoid.com Sky review; mobilesyrup.com Sky game of the week; 148apps.com Sky review; gematsu.com Sky PC early access; gamespress.com Sky PC press release; pcgamer.com Sky Steam demo; steamcommunity.com/app/2325290 PSA thread; sky-children-of-the-light.fandom.com iOS and macOS information
 - Steep and Riders Republic: gameinformer.com Steep preview (2016/06/19); pcgamer.com/steep-review; bit-tech.net Steep review; magicgameworld.com Riders Republic controls guide; ora.it.com can you play Steep on the keyboard (low quality)

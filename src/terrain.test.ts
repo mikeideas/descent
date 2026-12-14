@@ -21,6 +21,6 @@ describe('terrain', () => {
     expect(Number.isFinite(heightAt(-9000, 4000))).toBe(true);
   });
   it('has cliffs flanking the gorge opening', () => {
-    expect(heightAt(600, -16800)).toBeGreaterThan(heightAt(0, -16800) + 800);
+    expect(heightAt(600, -16800)).toBeGreaterThan(heightAt(0, -16800) + 1600);
   });
 });

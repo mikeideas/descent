@@ -1,7 +1,7 @@
 // Greybox mountain: a summit at the start, one enormous descent, a lake basin at the end, cliffs forming the gorge beyond it.
 // Pure functions so they are testable and reusable for collision.
 export const VALLEY_Z = -14000;  // lake centre
-export const PEAK_H = 3000;      // summit height
+export const PEAK_H = 8000;      // summit height: steep enough that the whole descent reads as a fall, about 30 degrees on average
 export const LAKE_R = 300;
 export const GORGE_Z = -16800;   // where the sun sits, between the cliffs
 
@@ -26,17 +26,17 @@ function fbm(x: number, z: number): number {
 
 export function heightAt(x: number, z: number): number {
   const t = clamp01(-z / -VALLEY_Z);
-  let h = PEAK_H * Math.pow(1 - t, 1.5);
+  let h = PEAK_H * Math.pow(1 - t, 1.2);
   // Bowl: the further from the descent line, the higher the mountains.
   const ax = Math.abs(x);
-  h += Math.pow(ax / 2600, 2) * 1100 * (0.4 + 0.6 * (1 - t));
+  h += Math.pow(ax / 2600, 2) * 2200 * (0.4 + 0.6 * (1 - t));
   // Ridges: calm along the centre line, wild at the sides.
-  h += (fbm(x / 900, z / 900) - 0.45) * (80 + 700 * smooth(300, 2200, ax));
+  h += (fbm(x / 900, z / 900) - 0.45) * (160 + 1400 * smooth(300, 2200, ax));
   // Lake basin flattens to the floor.
   const d = Math.hypot(x, z - VALLEY_Z);
   h *= smooth(LAKE_R * 1.1, LAKE_R * 3.2, d);
   // Gorge cliffs beyond the lake, leaving a narrow opening on the centre line.
-  h += smooth(150, 700, ax) * smooth(VALLEY_Z - 600, VALLEY_Z - 1800, z) * 1500;
+  h += smooth(150, 700, ax) * smooth(VALLEY_Z - 600, VALLEY_Z - 1800, z) * 3000;
   return Math.max(0, h);
 }
 
@@ -45,7 +45,7 @@ export function colorAt(h: number): [number, number, number] {
   const mix = (a: number[], b: number[], t: number): [number, number, number] =>
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   const snow = [0.92, 0.93, 0.96], rock = [0.36, 0.34, 0.34], forest = [0.1, 0.2, 0.14], floor = [0.2, 0.3, 0.16];
-  if (h > 2300) return mix(rock, snow, smooth(2300, 2700, h));
-  if (h > 1300) return mix(forest, rock, smooth(1300, 1900, h));
-  return mix(floor, forest, smooth(100, 700, h));
+  if (h > 6100) return mix(rock, snow, smooth(6100, 7200, h));
+  if (h > 3200) return mix(forest, rock, smooth(3200, 4800, h));
+  return mix(floor, forest, smooth(100, 1500, h));
 }

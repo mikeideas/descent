@@ -58,8 +58,8 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
   for (let tries = 0; tries < count * 12 && n < count; tries++) {
     const x = (rnd() - 0.5) * 6000, z = -300 - rnd() * 14000;
     const h = heightAt(x, z);
-    if (h < 120 || h > 2400) continue;
-    if (h > 1500 && rnd() > 0.25) continue;
+    if (h < 120 || h > 6400) continue;
+    if (h > 4000 && rnd() > 0.25) continue;
     const k = 0.7 + rnd() * 1.8;
     p.set(x, h, z); s.set(k, k * (0.8 + rnd() * 1.2), k);
     m.compose(p, q, s);
