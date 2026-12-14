@@ -10,6 +10,7 @@ export const G = 9.8;
 export const LIFT = 0.006;   // lift per speed^2 (equilibrium ~40 units/s)
 export const DRAG = 0.0018;  // drag per speed^2
 export const MIN_SPEED = 6;
+export const CEILING = 3500; // soft ceiling just above the summit
 
 export function newFlight(): Flight {
   return { x: 0, y: 400, z: 0, vx: 0, vy: 0, vz: -30, yaw: 0, pitch: -0.15, roll: 0, grounded: false };
@@ -19,10 +20,10 @@ export function newFlight(): Flight {
 export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: boolean, dt: number): void {
   // Attitude eases toward input with lag (inertia).
   const targetPitch = -0.15 + pitchIn * 0.6 + (flare ? 0.4 : 0);
-  const targetRoll = rollIn * 0.9;
+  const targetRoll = rollIn * 1.15;
   f.pitch += (targetPitch - f.pitch) * Math.min(1, 2.2 * dt);
-  f.roll += (targetRoll - f.roll) * Math.min(1, 2.8 * dt);
-  f.yaw += -Math.sin(f.roll) * 2.0 * dt;
+  f.roll += (targetRoll - f.roll) * Math.min(1, 4.5 * dt);
+  f.yaw += -Math.sin(f.roll) * 3.4 * dt;
 
   const speed = Math.hypot(f.vx, f.vy, f.vz) || 1e-6;
   // Body-forward vector from yaw/pitch.
@@ -38,6 +39,18 @@ export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: bo
   f.vx += (fx * G * 0.25 - (f.vx / speed) * drag) * dt;
   f.vz += (fz * G * 0.25 - (f.vz / speed) * drag) * dt;
   f.vy += (-(f.vy / speed) * drag) * dt;
+
+  // Direct vertical control: nose up climbs by trading speed for height, nose down dives and gains speed.
+  const hs = Math.hypot(f.vx, f.vz) || 1e-6;
+  if (pitchIn > 0) {
+    f.vy += pitchIn * 20 * dt;
+    const k = 1 - Math.min(0.5, pitchIn * 0.35 * dt * (1 + hs / 40));
+    f.vx *= k; f.vz *= k;
+  } else if (pitchIn < 0) {
+    f.vy += pitchIn * 14 * dt;
+    f.vx += (f.vx / hs) * -pitchIn * 8 * dt; f.vz += (f.vz / hs) * -pitchIn * 8 * dt;
+  }
+  if (f.y > CEILING && f.vy > 0) f.vy *= 0.9;
 
   const sp = speedOf(f);
   if (sp > 120) { const k = 120 / sp; f.vx *= k; f.vy *= k; f.vz *= k; }

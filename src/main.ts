@@ -286,9 +286,9 @@ function render() {
   // Camera: behind and above, pitched down so the lake sits in the upper part of the frame.
   const back = 30, up = 16;
   let dYaw = Math.atan2(Math.sin(flight.yaw - camYaw), Math.cos(flight.yaw - camYaw));
-  dYaw = Math.max(-0.9, Math.min(0.9, dYaw));            // never lose sight of the figure
+  dYaw = Math.max(-0.9, Math.min(1.1, dYaw));            // never lose sight of the figure
   camYaw = flight.yaw - dYaw;
-  camYaw += dYaw * (1 - Math.exp(-1.6 * rdt));           // slow follow, Journey-style
+  camYaw += dYaw * (1 - Math.exp(-2.6 * rdt));           // slow follow, Journey-style
   camera.position.set(flight.x + Math.sin(camYaw) * back, flight.y + up, flight.z + Math.cos(camYaw) * back);
   const toLake = Math.atan2(lakeY - flight.y, Math.hypot(flight.x, flight.z - VALLEY_Z)); // negative when lake is below
   const camPitch = Math.max(-0.75, Math.min(0.12, toLake - 0.3));

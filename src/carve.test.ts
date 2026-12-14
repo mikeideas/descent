@@ -25,7 +25,7 @@ describe('carve', () => {
     expect(Number.isFinite(speedGround(f))).toBe(true);
   });
   it('steers', () => {
-    expect(Math.abs(run(rider(slope), slope, 3, 1).yaw)).toBeGreaterThan(0.5);
+    expect(Math.abs(run(rider(slope), slope, 1, 1).yaw)).toBeGreaterThan(0.5);
   });
   it('is deterministic', () => {
     expect(run(rider(slope), slope, 5, 0.3)).toEqual(run(rider(slope), slope, 5, 0.3));
