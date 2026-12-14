@@ -8,6 +8,7 @@ export interface Flight {
   vx: number; vy: number; vz: number;
   yaw: number; pitch: number; roll: number;
   alpha: number;     // angle of attack in radians (lagged toward the stick)
+  air: number;       // seconds since leaving the surface
   grounded: boolean; // true while carving on a surface (see carve.ts)
 }
 
@@ -22,7 +23,7 @@ const ALPHA_TRIM = 3.5 * DEG;     // neutral stick: a steep, fast glide that fol
 const ALPHA_STALL = 32 * DEG;
 
 export function newFlight(): Flight {
-  return { x: 0, y: 400, z: 0, vx: 0, vy: 0, vz: -30, yaw: 0, pitch: -0.15, roll: 0, alpha: ALPHA_TRIM, grounded: false };
+  return { x: 0, y: 400, z: 0, vx: 0, vy: 0, vz: -30, yaw: 0, pitch: -0.15, roll: 0, alpha: ALPHA_TRIM, air: 0, grounded: false };
 }
 
 /** Lift coefficient: linear in angle of attack up to stall, then it falls away. */
@@ -40,7 +41,8 @@ export function dragCoef(a: number): number {
 }
 
 /** pitchIn, rollIn in -1..1; positive pitchIn = pull up (nose up). */
-export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: boolean, dt: number): void {
+/** wings=false is the unwinged fall after a jump or lip: no lift, little drag, weak steering. */
+export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: boolean, dt: number, wings = true): void {
   // Stick sets angle of attack: neutral = trim, pull = toward stall, push = unloaded dive.
   let aT = pitchIn >= 0 ? ALPHA_TRIM + pitchIn * (27 * DEG - ALPHA_TRIM) : ALPHA_TRIM + pitchIn * 10 * DEG;
   if (flare) aT = Math.max(aT, ALPHA_STALL - 2 * DEG);
@@ -50,9 +52,10 @@ export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: bo
   aT = ALPHA_TRIM + (aT - ALPHA_TRIM) * (aT > ALPHA_TRIM ? ease : 1);
   f.alpha += (aT - f.alpha) * Math.min(1, 3.5 * dt);
 
+  f.air += dt;
   const targetRoll = rollIn * 1.0;
   f.roll += (targetRoll - f.roll) * Math.min(1, 4.5 * dt);
-  const dyaw = -Math.sin(f.roll) * 2.6 * dt;
+  const dyaw = -Math.sin(f.roll) * (wings ? 2.6 : 1.1) * dt;
   f.yaw += dyaw;
   // Arcade turn: the velocity swings with the heading; a hard bank costs a little speed.
   const c = Math.cos(dyaw), s = Math.sin(dyaw);
@@ -66,8 +69,8 @@ export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: bo
   const hn = Math.sqrt(Math.max(1e-6, 1 - uy * uy));
   const nx = -uy * ux / hn, ny = hn, nz = -uy * uz / hn;
   const q = Q * speed * speed;
-  const aL = q * liftCoef(f.alpha) * Math.cos(f.roll);
-  const aD = q * dragCoef(f.alpha) * (flare ? 1.5 : 1);
+  const aL = wings ? q * liftCoef(f.alpha) * Math.cos(f.roll) : 0;
+  const aD = q * (wings ? dragCoef(f.alpha) * (flare ? 1.5 : 1) : 0.3);
 
   f.vx += (nx * aL - ux * aD) * dt;
   f.vy += (ny * aL - uy * aD - GF) * dt;

@@ -12,7 +12,7 @@ import { TIERS, pickTier, adapt, type Tier } from './core/quality';
 import { newFlight, stepFlight, speedOf } from './flight';
 import { sunAt } from './sun';
 import { createBeing } from './being';
-import { stepCarve, tryLand, jump, attach } from './carve';
+import { stepCarve, tryLand, jump, attach, RIDE_HEIGHT } from './carve';
 import { heightAt, colorAt, VALLEY_Z, LAKE_R, GORGE_Z } from './terrain';
 
 let tier: Tier = pickTier();
@@ -200,6 +200,7 @@ flight.x = 0; flight.z = 0; flight.vx = 0; flight.vy = 0; flight.vz = -14; // on
 attach(flight, heightAt);
 const read = createInput();
 let prevPitchIn = 0, prevFlare = false;
+let airHold = 0, wingsOpen = false; // wings open only after holding the button in the air; the ground and the fall are the default
 
 // Landscape only: ask for the orientation lock where the browser allows it, otherwise pause behind a rotate prompt.
 try { (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')?.catch(() => {}); } catch { /* not supported */ }
@@ -239,13 +240,16 @@ function step(dt: number) {
   if (portrait()) return;
   const c = read();
   if (flight.grounded) {
-    if (c.flare && !prevFlare) jump(flight);          // press to hop off the surface
-    else stepCarve(flight, c.roll, false, dt, heightAt);
+    wingsOpen = false; airHold = 0;
+    if (c.flare && !prevFlare) { jump(flight); airHold = 0; }   // press to hop off the surface
+    else stepCarve(flight, c.roll, c.pitch > 0.5, dt, heightAt, c.pitch < -0.5); // stick down brakes, stick up tucks for speed
   }
   if (!flight.grounded) {
-    stepFlight(flight, -c.pitch, c.roll, c.flare, dt);
+    airHold = c.flare ? airHold + dt : 0;
+    wingsOpen = airHold > 0.25;                       // hold the button in the air to open the wings
+    stepFlight(flight, -c.pitch, c.roll, false, dt, wingsOpen);
     tryLand(flight, heightAt);
-    const rock = heightAt(flight.x, flight.z) + 8;     // never pass through terrain
+    const rock = heightAt(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
     if (flight.y < rock) flight.y = rock;
   }
   collide(flight);
@@ -259,7 +263,7 @@ function step(dt: number) {
 
 let backend = '?';
 let progress = 0;
-const hud = createHud(() => `${backend} ${tier} ${flight.grounded ? 'carve' : 'air'} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
+const hud = createHud(() => `${backend} ${tier} ${flight.grounded ? 'carve' : wingsOpen ? 'wings' : 'fall'} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
 let frames = 0, acc = 0, lastT = performance.now();
 const tmp = new THREE.Vector3();
 let camYaw = 0; // the camera follows the heading with lag, so turning swings the figure across the frame instead of orbiting the view
@@ -281,7 +285,7 @@ function render() {
   glow.scale.setScalar(1800 + 3000 * progress);
 
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
-    grounded: flight.grounded, speed: speedOf(flight) }, rdt, spectrum.toRGB());
+    grounded: flight.grounded || !wingsOpen, speed: speedOf(flight) }, rdt, spectrum.toRGB());
 
   // Camera: behind and above, pitched down so the lake sits in the upper part of the frame.
   const back = 30, up = 16;

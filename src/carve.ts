@@ -14,12 +14,13 @@ const slopeAlong = (h: Height, x: number, z: number, dx: number, dz: number) => 
 export function speedGround(f: Flight): number { return Math.hypot(f.vx, f.vz); }
 
 /** Rider is on the surface. rollIn: +1 turns right. brake: flare held. */
-export function stepCarve(f: Flight, rollIn: number, brake: boolean, dt: number, h: Height): void {
+/** tuck lowers drag (faster); brake adds heavy drag. */
+export function stepCarve(f: Flight, rollIn: number, brake: boolean, dt: number, h: Height, tuck = false): void {
   let s = speedGround(f);
   const dx = -Math.sin(f.yaw), dz = -Math.cos(f.yaw);
   const sa = slopeAlong(h, f.x, f.z, dx, dz);          // rise per unit run along heading
   const along = -sa / Math.sqrt(1 + sa * sa);          // sin of downhill angle: positive when heading downhill
-  const drag = 0.0003 * s * s + 0.3 + (brake ? 9 : 0);
+  const drag = (0.0003 * s * s + 0.3) * (tuck ? 0.45 : 1) + (brake ? 9 : 0);
   s = Math.min(MAX_SPEED, Math.max(3, s + (G * along - drag) * dt));
   f.yaw += -rollIn * 3.2 * Math.min(1.2, Math.max(0.5, s / 25)) * dt;
   f.roll += (rollIn * 0.8 - f.roll) * Math.min(1, 6 * dt);
@@ -30,9 +31,9 @@ export function stepCarve(f: Flight, rollIn: number, brake: boolean, dt: number,
   const ground = h(x, z) + RIDE_HEIGHT;
   const vyGround = (ground - f.y) / dt;
   f.x = x; f.z = z; f.vx = nx * s; f.vz = nz * s;
-  if (s > 12 && vyGround < f.vy - G * dt * 1.0) {
+  if (s > 12 && vyGround < f.vy - G * dt * 1.7) {
     // The surface fell away faster than free fall: lift off, keep the old vertical velocity.
-    f.grounded = false;
+    f.grounded = false; f.air = 0;
     f.y += f.vy * dt;
   } else {
     f.y = ground; f.vy = vyGround;
@@ -45,16 +46,16 @@ export function attach(f: Flight, h: Height): void {
   const dx = s > 0 ? f.vx / s : 0, dz = s > 0 ? f.vz / s : -1;
   f.y = h(f.x, f.z) + RIDE_HEIGHT;
   f.vy = slopeAlong(h, f.x, f.z, dx, dz) * s;
-  f.grounded = true;
+  f.grounded = true; f.air = 0;
 }
 
 /** Jump from the surface. */
-export function jump(f: Flight, power = 14): void { f.grounded = false; f.vy = Math.max(f.vy, 0) + power; }
+export function jump(f: Flight, power = 14): void { f.grounded = false; f.air = 0; f.vy = Math.max(f.vy, 0) + power; }
 
 /** Call after a flight step: lands if at or below the surface. Returns true when it landed. */
 export function tryLand(f: Flight, h: Height): boolean {
   const ground = h(f.x, f.z) + RIDE_HEIGHT;
-  if (f.y > ground + 7 || f.vy > 4) return false; // the +7 matches the terrain clamp in main so a dive into a slope lands instead of hovering
+  if (f.y > ground + 0.05 || f.vy > 4 || f.air < 0.1) return false; // touchdown: reached the surface, after at least a moment in the air (stops lift-off and landing flicker)
   const sh = Math.hypot(f.vx, f.vz);
   f.yaw = Math.atan2(-f.vx, -f.vz);
   // Keep the speed along the slope: the part of the velocity that runs with the surface carries over, only the part into it is lost.

@@ -46,7 +46,7 @@ export function createInput() {
       'background:rgba(244,239,224,0.12);border:2px solid rgba(244,239,224,0.35);touch-action:none;z-index:3;' +
       'display:flex;align-items:center;justify-content:center;font:600 13px system-ui;letter-spacing:.08em;color:rgba(244,239,224,0.8);' +
       '-webkit-user-select:none;user-select:none');
-    btn.textContent = 'HOP / FLARE';
+    btn.textContent = 'HOP · HOLD WINGS';
     document.body.appendChild(btn);
     const on = (e: PointerEvent) => { flareHeld = true; btn.setPointerCapture(e.pointerId); btn.style.background = 'rgba(244,239,224,0.35)'; e.preventDefault(); };
     const off = () => { flareHeld = false; btn.style.background = 'rgba(244,239,224,0.12)'; };
