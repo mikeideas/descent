@@ -29,25 +29,61 @@ export function grain(x: number, z: number): number {
   return Math.min(1, fbm(x / 260, z / 260) / 0.94);
 }
 
+/** The run: a winding channel (like a river-cut gully with banked walls), steep drops and benches, huge ranges beyond the walls. */
+const RUN = -VALLEY_Z;                       // length of the descent, metres
+const TS = 5, TN = Math.ceil(RUN / TS) + 2;  // longitudinal profile table
+const profile = new Float32Array(TN);        // centre-line height by distance
+{
+  const slopeAt = (d: number) => {
+    // Variable gradient: long fast pitches, easier benches, and short sharp drops (lips you can fly off).
+    let s = 0.5 + 0.3 * Math.sin(d / 950) + 0.14 * Math.sin(d / 330 + 1.3) + 0.06 * Math.sin(d / 97);
+    const drop = Math.max(0, Math.sin(d / 1150 * Math.PI * 2 - 0.4));          // a drop every ~1150 m
+    s += 0.9 * Math.pow(drop, 40);
+    s = Math.max(0.1, s);
+    return s * (0.08 + 0.92 * (1 - Math.pow(Math.min(1, Math.max(0, (d - (RUN - 3000)) / 3000)), 1.5))); // flattens into the valley
+  };
+  let total = 0;
+  for (let i = 0; i < TN; i++) total += slopeAt(i * TS) * TS;
+  const k = PEAK_H / total;
+  let h = PEAK_H;
+  for (let i = 0; i < TN; i++) { profile[i] = h; h -= slopeAt(i * TS) * TS * k; }
+}
+function centreHeight(d: number): number {
+  const u = Math.min(TN - 2, Math.max(0, d / TS)), i = Math.floor(u), f = u - i;
+  return profile[i] + (profile[i + 1] - profile[i]) * f;
+}
+/** Where the channel runs sideways at a given z: two slow waves, easing to the centre line at the summit and at the lake. */
+export function pathX(z: number): number {
+  const d = Math.min(RUN, Math.max(0, -z));
+  const ease = smooth(0, 700, d) * (1 - smooth(RUN - 2600, RUN - 500, d));
+  return ease * (330 * Math.sin(d / 1500) + 140 * Math.sin(d / 520 + 1));
+}
+
 function baseHeight(x: number, z: number): number {
-  const t = clamp01(-z / -VALLEY_Z);
-  let h = PEAK_H * Math.pow(1 - t, 1.2);
-  // Bowl: the further from the descent line, the higher the mountains.
-  const ax = Math.abs(x);
-  h += Math.pow(ax / 2600, 2) * 2200 * (0.4 + 0.6 * (1 - t));
-  // Ridges: calm along the centre line, wild at the sides.
-  h += (fbm(x / 900, z / 900) - 0.45) * (160 + 1400 * smooth(300, 2200, ax));
+  const d = Math.min(RUN + 600, Math.max(-600, -z));
+  let h = centreHeight(d);
+  const xc = pathX(z), off = x - xc, ao = Math.abs(off);
+  // Channel walls: a bowl you can carve up the sides of, capped where the great ranges take over.
+  h += 900 * Math.tanh((ao * ao) / (600 * 900));
+  // Banking: the outside of each bend is raised, like a bobsled run.
+  const curv = (pathX(z + 40) - 2 * xc + pathX(z - 40)) / 1600;
+  h += -Math.max(-0.35, Math.min(0.35, curv * 600)) * off * 0.5 * (1 - smooth(60, 260, ao)) * smooth(0, 60, ao);
+  // Ranges beyond the walls: tall, layered, wild.
+  const far = smooth(500, 2600, ao);
+  h += (fbm(x / 800, z / 800) - 0.45) * (60 + 1500 * far) + far * 2200 * (0.4 + fbm(x / 2400 + 9, z / 2400));
+  // A little texture in the channel itself.
+  h += (fbm(x / 70, z / 70) - 0.45) * 5 * (1 - far);
   // Lake basin flattens to the floor.
-  const d = Math.hypot(x, z - VALLEY_Z);
-  h *= smooth(LAKE_R * 1.1, LAKE_R * 3.2, d);
+  const dl = Math.hypot(x, z - VALLEY_Z);
+  h *= smooth(LAKE_R * 1.1, LAKE_R * 3.2, dl);
   // Gorge cliffs beyond the lake, leaving a narrow opening on the centre line.
-  h += smooth(150, 700, ax) * smooth(VALLEY_Z - 600, VALLEY_Z - 1800, z) * 3000;
+  h += smooth(150, 700, Math.abs(x)) * smooth(VALLEY_Z - 600, VALLEY_Z - 1800, z) * 3000;
   return Math.max(0, h);
 }
 
 // Kickers: small ramps down the line, a hop and a gate every ~170 m, so something is always just ahead. They live in physics height only.
-export const RAMP_FIRST = -260, RAMP_SPACING = 170, RAMP_COUNT = 70, RAMP_H = 4.5, RAMP_RUN = 18;
-export const rampX = (z: number) => Math.sin(z / 800) * 60;
+export const RAMP_FIRST = -260, RAMP_SPACING = 420, RAMP_COUNT = 30, RAMP_H = 3.2, RAMP_RUN = 18;
+export const rampX = (z: number) => pathX(z);
 export const rampZ = (i: number) => RAMP_FIRST - i * RAMP_SPACING;
 function rampBump(x: number, z: number): number {
   const i = Math.round((RAMP_FIRST - z) / RAMP_SPACING);

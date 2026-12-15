@@ -31,11 +31,11 @@ export function stepCarve(f: Flight, rollIn: number, brake: boolean, dt: number,
   const ground = h(x, z) + RIDE_HEIGHT;
   const vyGround = (ground - f.y) / dt;
   f.x = x; f.z = z; f.vx = nx * s; f.vz = nz * s;
-  // Lift off only at a real lip: look 0.25 s ahead, and leave only if free fall would clear the surface there by over a metre.
+  // Lift off only at a real lip: look 0.25 s ahead, and leave only if free fall would clear the surface there by over 4 m.
   // Small bumps and ridge noise no longer throw the rider into the air.
   const LA = 0.25, gAhead = h(f.x + nx * s * LA, f.z + nz * s * LA) + RIDE_HEIGHT;
   const gap = f.y + f.vy * LA - 0.5 * G * 1.6 * LA * LA - gAhead;
-  if (s > 12 && vyGround < f.vy - G * dt * 1.7 && gap > 1.2) {
+  if (s > 12 && vyGround < f.vy - G * dt * 1.7 && gap > 4) {
     // The surface fell away faster than free fall: lift off, keep the old vertical velocity.
     f.grounded = false; f.air = 0;
     f.y += f.vy * dt;
@@ -71,4 +71,11 @@ export function tryLand(f: Flight, h: Height): boolean {
   f.vx = dx * s; f.vz = dz * s;
   attach(f, h);
   return true;
+}
+
+/** Extra pull while airborne without wings: stronger the higher above the surface, so a hop is a hop even on a steep slope
+ *  (where the ground falls away faster than free fall and the rider would otherwise float for seconds). */
+export function fallAssist(f: Flight, h: Height, dt: number): void {
+  const clear = Math.max(0, f.y - (h(f.x, f.z) + RIDE_HEIGHT));
+  f.vy -= (9 + 5 * clear) * dt;
 }

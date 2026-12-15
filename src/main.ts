@@ -14,8 +14,8 @@ import { newFlight, stepFlight, speedOf } from './flight';
 import { sunAt } from './sun';
 import { createBeing } from './being';
 import { createColossus } from './colossus';
-import { stepCarve, tryLand, jump, attach, RIDE_HEIGHT } from './carve';
-import { heightAt, baseHeightAt, colorAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ } from './terrain';
+import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './carve';
+import { heightAt, baseHeightAt, colorAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
 
 let tier: Tier = pickTier();
 const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -31,7 +31,7 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
 
 // Terrain: one big displaced grid with vertex colours (snow, rock, forest, valley floor).
 {
-  const W = 14000, L = 22000, nx = 150, nz = 300;
+  const W = 9000, L = 22000, nx = tier === 'low' ? 200 : 280, nz = tier === 'low' ? 380 : 480; // fine enough to read the banked channel
   const g = new THREE.PlaneGeometry(W, L, nx, nz);
   g.rotateX(-Math.PI / 2);
   const pos = g.attributes.position as THREE.BufferAttribute;
@@ -73,7 +73,7 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
   let n = 0, seed = 1;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   for (let tries = 0; tries < count * 12 && n < count; tries++) {
-    const x = (rnd() - 0.5) * 6000, z = -300 - rnd() * 14000;
+    const z = -300 - rnd() * 14000, x = pathX(z) + (rnd() - 0.5) * 5200;
     const h = heightAt(x, z);
     if (h < 120 || h > 6400) continue;
     if (h > 4000 && rnd() > 0.25) continue;
@@ -103,7 +103,9 @@ function addObstacle(o: number[]) {
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   for (let tries = 0; tries < 40000 && (nb < boulder.count || ns < spire.count); tries++) {
     const z = -400 - rnd() * 13480; // keep the start clear: a boulder on the centre line stopped the rider at spawn
-    const x = (rnd() - 0.5) * 2 * (150 + 1800 * rnd() * rnd()); // dense near the centre line, thinner outward
+    let off = (rnd() - 0.5) * 2 * (50 + 900 * rnd() * rnd()); // dense in the channel, thinner up the walls
+    if (Math.abs(off) < 40) off = (off < 0 ? -1 : 1) * (40 + rnd() * 25);  // the channel floor itself stays a clear line: the rocks frame it
+    const x = pathX(z) + off;
     const h = heightAt(x, z);
     if (rnd() < 0.8 && nb < boulder.count) {
       const k = 3 + rnd() * rnd() * 24;
@@ -205,7 +207,7 @@ scene.add(skyDome);
   let n = 0;
   for (let i = 0; i < N; i++) {
     const z = -300 - (i / N) * 13000 - r() * 60;
-    const side = i % 2 ? 1 : -1, x = Math.sin(z / 800) * 60 + side * (16 + r() * 22);
+    const side = i % 2 ? 1 : -1, x = pathX(z) + side * (14 + r() * 24);
     const base = heightAt(x, z);
     let y = base;
     for (let k = 0; k < 3; k++) {
@@ -318,7 +320,7 @@ function updateSpray(dt: number) {
 }
 
 // One colossus on the first plateau, off the descent line: you pass beneath its gaze.
-const colossus = createColossus(760, heightAt(760, -4800), -4800, 950);
+const colossus = createColossus(pathX(-4800) + 520, heightAt(pathX(-4800) + 520, -4800), -4800, 950);
 scene.add(colossus.group);
 
 // River: thin bright ribbon from the lake out through the gorge to the sea.
@@ -376,9 +378,12 @@ flight.x = 0; flight.z = 0; flight.vx = 0; flight.vy = 0; flight.vz = -14; // on
 attach(flight, heightAt);
 { // Test hook: #z=-4000 starts the run partway down (used for screenshots).
   const mz = /z=(-?\d+)/.exec(location.hash), mx = /x=(-?\d+)/.exec(location.hash);
-  if (mz) { flight.z = +mz[1]; flight.x = mx ? +mx[1] : 0; flight.y = heightAt(flight.x, flight.z) + 2; attach(flight, heightAt); }
+  if (mz) { flight.z = +mz[1]; flight.x = mx ? +mx[1] : pathX(flight.z); flight.y = heightAt(flight.x, flight.z) + 2;
+    const tx = pathX(flight.z - 70); flight.yaw = Math.atan2(-(tx - flight.x), 70);
+    flight.vx = -Math.sin(flight.yaw) * 50; flight.vz = -Math.cos(flight.yaw) * 50; attach(flight, heightAt); }
 }
 const read = createInput();
+const AUTO = /auto/.test(location.hash);
 let prevPitchIn = 0, prevFlare = false;
 let airHold = 0, wingsOpen = false; // wings open only after holding the button in the air; the ground and the fall are the default
 
@@ -396,6 +401,7 @@ addEventListener('resize', syncRotate); addEventListener('orientationchange', sy
 const RIDER_R = 1.6;
 const CAM_CLEAR = 1.8; // metres of snow clearance under the camera and its line of sight
 let camLift = 0, camBack = 8;
+const camN = new THREE.Vector3(0, 1, 0), camF = new THREE.Vector3(0, 0, -1);
 /** True when a point is inside a boulder or spire (used so rocks never come between the camera and the rider). */
 function insideRock(x: number, y: number, z: number): boolean {
   const cx = Math.floor(x / OB_CELL), cz = Math.floor(z / OB_CELL);
@@ -434,6 +440,10 @@ function collide(f: typeof flight) {
 function step(dt: number) {
   if (portrait()) return;
   const c = read();
+  if (AUTO) { // test autopilot (#auto): follows the channel so screenshots and demo captures show real riding
+    const tx = pathX(flight.z - 70), want = Math.atan2(-(tx - flight.x), 70), err = Math.atan2(Math.sin(want - flight.yaw), Math.cos(want - flight.yaw));
+    c.roll = Math.max(-1, Math.min(1, -err * 2.2));
+  }
   if (flight.grounded) {
     wingsOpen = false; airHold = 0;
     if (c.flare && !prevFlare) { jump(flight); airHold = 0; }   // press to hop off the surface
@@ -443,7 +453,7 @@ function step(dt: number) {
     airHold = c.flare ? airHold + dt : 0;
     wingsOpen = airHold > 0.25;                       // hold the button in the air to open the wings
     stepFlight(flight, -c.pitch, c.roll, false, dt, wingsOpen);
-    if (!wingsOpen) flight.vy -= 9 * dt;               // a hop is a hop: snap back down unless you open the wings
+    if (!wingsOpen) fallAssist(flight, heightAt, dt);   // a hop is a hop: snap back down unless you open the wings
     tryLand(flight, heightAt);
     const rock = heightAt(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
     if (flight.y < rock) flight.y = rock;
@@ -491,28 +501,44 @@ function render() {
   dYaw = Math.max(-0.9, Math.min(1.1, dYaw));            // never lose sight of the figure
   camYaw = flight.yaw - dYaw;
   camYaw += dYaw * (1 - Math.exp(-2.6 * rdt));           // slow follow, Journey-style
+  // The camera lives in the slope's own frame: back along the surface and up off it, so a 60 degree pitch still reads as a chase view
+  // (a camera set level behind the rider ends up inside the hill, or high above him looking straight down).
+  {
+    const e = 6, h0 = heightAt(flight.x, flight.z);
+    const gxs = (heightAt(flight.x + e, flight.z) - heightAt(flight.x - e, flight.z)) / (2 * e);
+    const gzs = (heightAt(flight.x, flight.z + e) - heightAt(flight.x, flight.z - e)) / (2 * e);
+    const nl = Math.hypot(gxs, 1, gzs), air01 = Math.min(1, Math.max(0, (flight.y - h0 - RIDE_HEIGHT) / 12)); // high in the air: drift toward world up
+    const kN = 1 - Math.exp(-4 * rdt);
+    camN.x += ((-gxs / nl) * (1 - air01) - camN.x) * kN;
+    camN.y += ((1 / nl) * (1 - air01) + air01 - camN.y) * kN;
+    camN.z += ((-gzs / nl) * (1 - air01) - camN.z) * kN;
+    camN.normalize();
+    camF.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
+    camF.addScaledVector(camN, -camF.dot(camN)).normalize();   // forward, flattened onto the slope
+  }
   // Rocks never hide the rider: if one lies on the line to the camera, pull the camera in until the view is clear.
+  const ox = flight.x + camN.x * 2, oy = flight.y + camN.y * 2, oz = flight.z + camN.z * 2;   // the rider's head
   let want = back;
   for (; want > 2.2; want -= 0.6) {
     let clear = true;
     for (let k = 1; k <= 6 && clear; k++) {
-      const t = k / 6, d = want * t;
-      if (insideRock(flight.x + Math.sin(camYaw) * d, flight.y + 2 + (up - 2) * t, flight.z + Math.cos(camYaw) * d)) clear = false;
+      const t = k / 6;
+      if (insideRock(ox + (flight.x - camF.x * want + camN.x * up - ox) * t, oy + (flight.y - camF.y * want + camN.y * up - oy) * t, oz + (flight.z - camF.z * want + camN.z * up - oz) * t)) clear = false;
     }
     if (clear) break;
   }
   camBack = want < camBack ? want : camBack + (want - camBack) * (1 - Math.exp(-2 * rdt));
-  const cx = flight.x + Math.sin(camYaw) * camBack, cz = flight.z + Math.cos(camYaw) * camBack, hy = flight.y + 2, cy = flight.y + up;
+  const cx = flight.x - camF.x * camBack + camN.x * up, cz = flight.z - camF.z * camBack + camN.z * up, hy = oy, cy = flight.y - camF.y * camBack + camN.y * up;
   let need = 0;
   for (let k = 1; k <= 12; k++) {
     const t = k / 12;
-    const gy = heightAt(flight.x + (cx - flight.x) * t, flight.z + (cz - flight.z) * t);
+    const gy = heightAt(ox + (cx - ox) * t, oz + (cz - oz) * t);
     need = Math.max(need, (gy + CAM_CLEAR - (hy + (cy - hy) * t)) / t);
   }
   camLift = need > camLift ? need : camLift + (need - camLift) * (1 - Math.exp(-3 * rdt));
   camera.position.set(cx, Math.max(cy + camLift, heightAt(cx, cz) + CAM_CLEAR), cz);
-  // Aim at the rider (a little ahead of him), never at a fixed far point: when the camera is lifted over rising snow the rider stays centred.
-  camera.lookAt(flight.x - Math.sin(camYaw) * 4, flight.y - 1.6, flight.z - Math.cos(camYaw) * 4); // aim below him so he sits in the upper half: phones cut off the bottom of the canvas
+  // Aim at the rider (a little ahead of him, along the slope), never at a fixed far point; a touch below him so he sits in the upper half (phones cut off the bottom of the canvas).
+  camera.lookAt(flight.x + camF.x * 4, flight.y + camF.y * 4 - 1.6, flight.z + camF.z * 4);
   const fov = 55 + Math.max(0, 1.8 - camera.aspect) * 18 + Math.min(30, Math.max(0, speedOf(flight) - 30) * 0.25);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
   colossus.update(performance.now() / 1000, flight.x, flight.y, flight.z);
