@@ -56,7 +56,7 @@ export function createInput() {
       `position:fixed;right:calc(22px + env(safe-area-inset-right));bottom:${pad};width:${SIZE - 20}px;height:${SIZE - 20}px;border-radius:50%;` +
       'background:rgba(244,239,224,0.12);border:2px solid rgba(244,239,224,0.35);touch-action:none;z-index:3;' +
       'display:flex;align-items:center;justify-content:center;font:600 13px system-ui;letter-spacing:.08em;color:rgba(244,239,224,0.8);' +
-      '-webkit-user-select:none;user-select:none');
+      '-webkit-user-select:none;user-select:none;text-align:center;padding:0 14px;box-sizing:border-box');
     btn.textContent = 'HOP · HOLD WINGS';
     document.body.appendChild(btn);
     const on = (e: PointerEvent) => { flareHeld = true; btn.setPointerCapture(e.pointerId); btn.style.background = 'rgba(244,239,224,0.35)'; e.preventDefault(); };
