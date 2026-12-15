@@ -215,7 +215,20 @@ addEventListener('resize', syncRotate); addEventListener('orientationchange', sy
 
 const RIDER_R = 1.6;
 const CAM_CLEAR = 1.8; // metres of snow clearance under the camera and its line of sight
-let camLift = 0;
+let camLift = 0, camBack = 8;
+/** True when a point is inside a boulder or spire (used so rocks never come between the camera and the rider). */
+function insideRock(x: number, y: number, z: number): boolean {
+  const cx = Math.floor(x / OB_CELL), cz = Math.floor(z / OB_CELL);
+  for (let ix = cx - 1; ix <= cx + 1; ix++) for (let iz = cz - 1; iz <= cz + 1; iz++) {
+    const cell = obGrid.get(obKey(ix, iz)); if (!cell) continue;
+    for (const o of cell) {
+      const dx = x - o[0], dz = z - o[2];
+      if (o[4] === 1) { if (y >= o[1] - 1 && y <= o[5] && dx * dx + dz * dz < (o[3] + 0.8) ** 2) return true; }
+      else { const dy = y - o[1]; if (dx * dx + dy * dy + dz * dz < (o[3] + 1.2) ** 2) return true; }
+    }
+  }
+  return false;
+}
 /** Push the rider out of rocks, kill the speed that went into them, and scrape a little off the rest. */
 function collide(f: typeof flight) {
   const cx = Math.floor(f.x / OB_CELL), cz = Math.floor(f.z / OB_CELL);
@@ -296,7 +309,18 @@ function render() {
   dYaw = Math.max(-0.9, Math.min(1.1, dYaw));            // never lose sight of the figure
   camYaw = flight.yaw - dYaw;
   camYaw += dYaw * (1 - Math.exp(-2.6 * rdt));           // slow follow, Journey-style
-  const cx = flight.x + Math.sin(camYaw) * back, cz = flight.z + Math.cos(camYaw) * back, hy = flight.y + 2, cy = flight.y + up;
+  // Rocks never hide the rider: if one lies on the line to the camera, pull the camera in until the view is clear.
+  let want = back;
+  for (; want > 2.2; want -= 0.6) {
+    let clear = true;
+    for (let k = 1; k <= 6 && clear; k++) {
+      const t = k / 6, d = want * t;
+      if (insideRock(flight.x + Math.sin(camYaw) * d, flight.y + 2 + (up - 2) * t, flight.z + Math.cos(camYaw) * d)) clear = false;
+    }
+    if (clear) break;
+  }
+  camBack = want < camBack ? want : camBack + (want - camBack) * (1 - Math.exp(-2 * rdt));
+  const cx = flight.x + Math.sin(camYaw) * camBack, cz = flight.z + Math.cos(camYaw) * camBack, hy = flight.y + 2, cy = flight.y + up;
   let need = 0;
   for (let k = 1; k <= 12; k++) {
     const t = k / 12;
