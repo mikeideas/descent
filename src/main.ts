@@ -15,7 +15,7 @@ import { sunAt } from './sun';
 import { createBeing } from './being';
 import { createColossus } from './colossus';
 import { stepCarve, tryLand, jump, attach, RIDE_HEIGHT } from './carve';
-import { heightAt, colorAt, grain, VALLEY_Z, LAKE_R, GORGE_Z } from './terrain';
+import { heightAt, baseHeightAt, colorAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ } from './terrain';
 
 let tier: Tier = pickTier();
 const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -38,11 +38,11 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
   const col = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i) - 8500; // grid spans z +2500 to -19500
-    const h = heightAt(x, z);
+    const h = baseHeightAt(x, z);
     pos.setXYZ(i, x, h, z);
     // Colour: base by height, then slope (steep faces go to dark rock), grain, and cool shadow tint on snow, so no stretch reads as flat white.
     const c = colorAt(h);
-    const sl = Math.hypot(heightAt(x + 45, z) - heightAt(x - 45, z), heightAt(x, z + 45) - heightAt(x, z - 45)) / 90;
+    const sl = Math.hypot(baseHeightAt(x + 45, z) - baseHeightAt(x - 45, z), baseHeightAt(x, z + 45) - baseHeightAt(x, z - 45)) / 90;
     const gn = grain(x, z), g2 = grain(x * 3.1 + 900, z * 3.1 - 400);
     const rockT = Math.min(1, Math.max(0, (sl - 0.75) / 0.7));
     const snowy = Math.min(1, Math.max(0, (h - 5600) / 900));
@@ -199,13 +199,13 @@ scene.add(skyDome);
 {
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9a948c, roughness: 1, flatShading: true });
   const geo = new THREE.IcosahedronGeometry(1, 0);
-  const N = 46, mesh = new THREE.InstancedMesh(geo, stoneMat, N * 3);
+  const N = 150, mesh = new THREE.InstancedMesh(geo, stoneMat, N * 3);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3();
   let sd = 11; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
   let n = 0;
   for (let i = 0; i < N; i++) {
-    const z = -500 - (i / N) * 12600 - r() * 120;
-    const side = i % 2 ? 1 : -1, x = side * (28 + r() * 40 + 10 * Math.sin(i * 0.7));
+    const z = -300 - (i / N) * 13000 - r() * 60;
+    const side = i % 2 ? 1 : -1, x = Math.sin(z / 800) * 60 + side * (16 + r() * 22);
     const base = heightAt(x, z);
     let y = base;
     for (let k = 0; k < 3; k++) {
@@ -219,9 +219,66 @@ scene.add(skyDome);
   mesh.count = n; scene.add(mesh);
 }
 
+
+// Kickers and gates: a ramp every ~170 m with a ring of light hanging just past its lip. Pop off the ramp, hold the button for wings, thread the ring for a speed kick.
+const gatePos: { x: number; y: number; z: number; passed: boolean }[] = [];
+{
+  const NX = 24, NZ = 18, W = 46, L = 34; // patch grid per ramp
+  const verts = RAMP_COUNT * (NX + 1) * (NZ + 1), pos = new Float32Array(verts * 3), col = new Float32Array(verts * 3);
+  const idx: number[] = [];
+  let vi = 0;
+  for (let i = 0; i < RAMP_COUNT; i++) {
+    const zc = rampZ(i), xc = rampX(zc), base = vi;
+    for (let a2 = 0; a2 <= NZ; a2++) for (let b2 = 0; b2 <= NX; b2++) {
+      const x = xc - W / 2 + (b2 / NX) * W, z = zc + L * 0.62 - (a2 / NZ) * L, u = z - zc;
+      pos.set([x, heightAt(x, z) + 0.15, z], vi * 3);
+      const lip = Math.max(0, 1 - Math.abs(u) / 2.2), edge = Math.min(1, Math.abs(x - xc) / 20);
+      col.set([0.5 + 0.5 * lip - edge * 0.12, 0.72 + 0.03 * lip - edge * 0.12, 0.93 - 0.5 * lip - edge * 0.1], vi * 3); // icy blue ramp, warm bright lip
+      vi++;
+    }
+    for (let a2 = 0; a2 < NZ; a2++) for (let b2 = 0; b2 < NX; b2++) {
+      const p0 = base + a2 * (NX + 1) + b2, p1 = p0 + 1, p2 = p0 + NX + 1, p3 = p2 + 1;
+      idx.push(p0, p1, p2, p1, p3, p2);
+    }
+    const gz = zc - 15;
+    gatePos.push({ x: rampX(gz), y: heightAt(rampX(gz), gz) + 6.5, z: gz, passed: false });
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  scene.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, polygonOffsetFactor: -2, polygonOffsetUnits: -2, polygonOffset: true })));
+}
+const GATE_R = 8;
+const gateMesh = new THREE.InstancedMesh(new THREE.TorusGeometry(GATE_R, 0.45, 8, 36),
+  new THREE.MeshBasicMaterial({ color: 0xffe2b0, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), RAMP_COUNT);
+gateMesh.frustumCulled = false;
+scene.add(gateMesh);
+const gateM = new THREE.Matrix4(), gateQ = new THREE.Quaternion(), gateS = new THREE.Vector3(), gateP = new THREE.Vector3();
+const gatePulse = new Float32Array(RAMP_COUNT); // 0 idle, >0 flaring out after being threaded
+function updateGates(dt: number) {
+  const gi = Math.round((RAMP_FIRST - 15 - flight.z) / RAMP_SPACING);
+  if (gi >= 0 && gi < RAMP_COUNT) {
+    const g = gatePos[gi];
+    if (!g.passed && Math.abs(flight.z - g.z) < 4 && Math.hypot(flight.x - g.x, flight.y - g.y) < GATE_R + 1.5) {
+      g.passed = true; gatePulse[gi] = 1;
+      const s = Math.hypot(flight.vx, flight.vz), k = Math.min(1.15, (s + 9) / Math.max(s, 1));
+      flight.vx *= k; flight.vz *= k;           // a kick of speed, not a stop
+      bus.emit('spectrum', 'updraft');
+    }
+  }
+  for (let i = 0; i < RAMP_COUNT; i++) {
+    const g = gatePos[i], pulse = gatePulse[i];
+    if (pulse > 0) gatePulse[i] = Math.max(0, pulse - dt * 1.4);
+    const k = g.passed ? (pulse > 0 ? 1 + (1 - pulse) * 2.2 : 0) : 1 + Math.sin(performance.now() / 600 + i) * 0.04;
+    gateS.setScalar(Math.max(k, 1e-4)); gateP.set(g.x, g.y, g.z);
+    gateM.compose(gateP, gateQ, gateS); gateMesh.setMatrixAt(i, gateM);
+  }
+  gateMesh.instanceMatrix.needsUpdate = true;
+}
+
 // Snow spray: a little burst kicked up behind the board while surfing, thicker the faster you go.
 const SPRAY = 150;
-const sprayMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.06, 0),
+const sprayMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.035, 0),
   new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, depthWrite: false }), SPRAY);
 sprayMesh.frustumCulled = false; sprayMesh.count = SPRAY;
 scene.add(sprayMesh);
@@ -386,11 +443,13 @@ function step(dt: number) {
     airHold = c.flare ? airHold + dt : 0;
     wingsOpen = airHold > 0.25;                       // hold the button in the air to open the wings
     stepFlight(flight, -c.pitch, c.roll, false, dt, wingsOpen);
+    if (!wingsOpen) flight.vy -= 9 * dt;               // a hop is a hop: snap back down unless you open the wings
     tryLand(flight, heightAt);
     const rock = heightAt(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
     if (flight.y < rock) flight.y = rock;
   }
   collide(flight);
+  updateGates(dt);
   prevFlare = c.flare;
   if (c.flare) bus.emit('spectrum', 'updraft');
   else if (c.pitch < -0.5 && prevPitchIn >= -0.5) bus.emit('spectrum', 'dive');

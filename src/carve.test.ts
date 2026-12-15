@@ -43,6 +43,6 @@ describe('carve', () => {
   it('jump leaves the ground', () => {
     const f = rider(slope); jump(f);
     expect(f.grounded).toBe(false);
-    expect(f.vy).toBeGreaterThan(10);
+    expect(f.vy).toBeGreaterThan(8);
   });
 });

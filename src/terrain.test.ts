@@ -24,3 +24,15 @@ describe('terrain', () => {
     expect(heightAt(600, -16800)).toBeGreaterThan(heightAt(0, -16800) + 1600);
   });
 });
+
+import { baseHeightAt, rampZ, rampX, RAMP_H } from './terrain';
+describe('kickers', () => {
+  it('rise to a lip then drop, in physics height only', () => {
+    const zc = rampZ(3), x = rampX(zc);
+    const rise = heightAt(x, zc + 0.1) - baseHeightAt(x, zc + 0.1);
+    expect(rise).toBeGreaterThan(RAMP_H * 0.9);
+    expect(heightAt(x, zc + 9) - baseHeightAt(x, zc + 9)).toBeGreaterThan(1.5);
+    expect(heightAt(x, zc - 4)).toBe(baseHeightAt(x, zc - 4));
+    expect(heightAt(x + 60, zc)).toBe(baseHeightAt(x + 60, zc));
+  });
+});

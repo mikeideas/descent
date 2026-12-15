@@ -29,7 +29,7 @@ export function grain(x: number, z: number): number {
   return Math.min(1, fbm(x / 260, z / 260) / 0.94);
 }
 
-export function heightAt(x: number, z: number): number {
+function baseHeight(x: number, z: number): number {
   const t = clamp01(-z / -VALLEY_Z);
   let h = PEAK_H * Math.pow(1 - t, 1.2);
   // Bowl: the further from the descent line, the higher the mountains.
@@ -43,6 +43,26 @@ export function heightAt(x: number, z: number): number {
   // Gorge cliffs beyond the lake, leaving a narrow opening on the centre line.
   h += smooth(150, 700, ax) * smooth(VALLEY_Z - 600, VALLEY_Z - 1800, z) * 3000;
   return Math.max(0, h);
+}
+
+// Kickers: small ramps down the line, a hop and a gate every ~170 m, so something is always just ahead. They live in physics height only.
+export const RAMP_FIRST = -260, RAMP_SPACING = 170, RAMP_COUNT = 70, RAMP_H = 4.5, RAMP_RUN = 18;
+export const rampX = (z: number) => Math.sin(z / 800) * 60;
+export const rampZ = (i: number) => RAMP_FIRST - i * RAMP_SPACING;
+function rampBump(x: number, z: number): number {
+  const i = Math.round((RAMP_FIRST - z) / RAMP_SPACING);
+  if (i < 0 || i >= RAMP_COUNT) return 0;
+  const zc = rampZ(i), u = z - zc;            // u > 0 on the approach side (the rider travels toward -z)
+  if (u > RAMP_RUN || u < -3) return 0;
+  const lat = 1 - smooth(14, 22, Math.abs(x - rampX(zc)));
+  if (lat <= 0) return 0;
+  const prof = u >= 0 ? RAMP_H * (1 - u / RAMP_RUN) : RAMP_H * (1 + u / 3); // long rise, short sharp drop at the lip
+  return prof * lat;
+}
+/** Terrain without kickers: used for the coarse render mesh and scenery. */
+export const baseHeightAt = baseHeight;
+export function heightAt(x: number, z: number): number {
+  return baseHeight(x, z) + rampBump(x, z);
 }
 
 /** Greybox colour by height: snow, rock, forest, valley. */
