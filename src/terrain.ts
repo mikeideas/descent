@@ -24,6 +24,11 @@ function fbm(x: number, z: number): number {
   return v; // 0..~0.94
 }
 
+/** Smooth 0..1 ground grain used to vary colour; wavelength ~260 m up to ~30 m. */
+export function grain(x: number, z: number): number {
+  return Math.min(1, fbm(x / 260, z / 260) / 0.94);
+}
+
 export function heightAt(x: number, z: number): number {
   const t = clamp01(-z / -VALLEY_Z);
   let h = PEAK_H * Math.pow(1 - t, 1.2);
@@ -44,7 +49,7 @@ export function heightAt(x: number, z: number): number {
 export function colorAt(h: number): [number, number, number] {
   const mix = (a: number[], b: number[], t: number): [number, number, number] =>
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  const snow = [0.92, 0.93, 0.96], rock = [0.36, 0.34, 0.34], forest = [0.1, 0.2, 0.14], floor = [0.2, 0.3, 0.16];
+  const snow = [0.8, 0.82, 0.88], rock = [0.36, 0.34, 0.34], forest = [0.1, 0.2, 0.14], floor = [0.2, 0.3, 0.16];
   if (h > 6100) return mix(rock, snow, smooth(6100, 7200, h));
   if (h > 3200) return mix(forest, rock, smooth(3200, 4800, h));
   return mix(floor, forest, smooth(100, 1500, h));

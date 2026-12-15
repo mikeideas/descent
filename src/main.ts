@@ -3,6 +3,7 @@
 // Composition (Michael, 2026-12-14): start on a summit, look down an enormous mountain; the lake is a tiny shining speck
 // high in the frame that swells slowly; the sun stays modest beside it until the very end.
 import * as THREE from 'three/webgpu';
+import { vertexColor, positionWorld, mx_noise_float } from 'three/tsl';
 import { Spectrum } from './spectrum';
 import { Bus } from './core/events';
 import { createLoop } from './core/loop';
@@ -12,8 +13,9 @@ import { TIERS, pickTier, adapt, type Tier } from './core/quality';
 import { newFlight, stepFlight, speedOf } from './flight';
 import { sunAt } from './sun';
 import { createBeing } from './being';
+import { createColossus } from './colossus';
 import { stepCarve, tryLand, jump, attach, RIDE_HEIGHT } from './carve';
-import { heightAt, colorAt, VALLEY_Z, LAKE_R, GORGE_Z } from './terrain';
+import { heightAt, colorAt, grain, VALLEY_Z, LAKE_R, GORGE_Z } from './terrain';
 
 let tier: Tier = pickTier();
 const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -38,12 +40,27 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
     const x = pos.getX(i), z = pos.getZ(i) - 8500; // grid spans z +2500 to -19500
     const h = heightAt(x, z);
     pos.setXYZ(i, x, h, z);
+    // Colour: base by height, then slope (steep faces go to dark rock), grain, and cool shadow tint on snow, so no stretch reads as flat white.
     const c = colorAt(h);
-    col.set(c, i * 3);
+    const sl = Math.hypot(heightAt(x + 45, z) - heightAt(x - 45, z), heightAt(x, z + 45) - heightAt(x, z - 45)) / 90;
+    const gn = grain(x, z), g2 = grain(x * 3.1 + 900, z * 3.1 - 400);
+    const rockT = Math.min(1, Math.max(0, (sl - 0.75) / 0.7));
+    const snowy = Math.min(1, Math.max(0, (h - 5600) / 900));
+    const lum = 0.82 + 0.3 * gn + 0.12 * (g2 - 0.5);
+    let r = c[0] * lum, gg = c[1] * lum, b = c[2] * lum;
+    r += (0.3 - r) * rockT * 0.8; gg += (0.28 - gg) * rockT * 0.8; b += (0.3 - b) * rockT * 0.8; // dark rock where steep
+    const shade = Math.min(1, Math.max(0, (sl - 0.2) / 0.8)) * snowy * (1 - rockT);
+    r += (0.55 - r) * shade * 0.5; gg += (0.62 - gg) * shade * 0.5; b += (0.82 - b) * shade * 0.5; // blue shadow on steepening snow
+    col[i * 3] = r; col[i * 3 + 1] = gg; col[i * 3 + 2] = b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
-  scene.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: false })));
+    // Fine ground detail comes from the material, not the mesh: wind-sculpted ripples (~5 m) and soft drifts (~30 m) so snow never reads as one flat tone.
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1 });
+  const wp = positionWorld.xz;
+  const drift = mx_noise_float(wp.mul(0.032)), ripple = mx_noise_float(wp.mul(0.21)), fine = mx_noise_float(wp.mul(0.9));
+  mat.colorNode = vertexColor().mul(drift.mul(0.14).add(ripple.mul(0.08)).add(fine.mul(0.04)).add(0.93));
+  scene.add(new THREE.Mesh(g, mat));
 }
 
 // Forest: instanced cones on the forest band (greybox stand-ins for the giant trees).
@@ -104,8 +121,8 @@ function addObstacle(o: number[]) {
   boulder.count = nb; spire.count = ns;
   scene.add(boulder, spire);
 }
-scene.add(new THREE.HemisphereLight(0xdfe9f0, 0x3b3a2c, 1.1));
-const dir = new THREE.DirectionalLight(0xfff0d8, 1.6);
+scene.add(new THREE.HemisphereLight(0xdfe9f0, 0x3b3a2c, 0.85));
+const dir = new THREE.DirectionalLight(0xfff0d8, 1.35);
 dir.position.set(-0.3, 0.6, -1).multiplyScalar(1000); // light comes from the valley side
 scene.add(dir);
 
@@ -138,12 +155,27 @@ glow.scale.setScalar(1800);
 scene.add(glow);
 
 // Sun: sits in the gorge beyond the lake. Apparent size is tied to the lake's, so it stays big next to it but modest overall.
+function sunTexture(): THREE.CanvasTexture {
+  // A banded disc: the lower half is cut by thin dark slits that widen downward, like light through the gorge haze.
+  const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(S / 2, S / 2, S / 2 - 1, 0, Math.PI * 2); x.fill();
+  x.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 7; i++) { const y = S * (0.56 + i * 0.062), h = 1.5 + i * 1.6; x.fillRect(0, y, S, h); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 const sunDisc = new THREE.Mesh(
-  new THREE.CircleGeometry(1, 48),
-  new THREE.MeshBasicMaterial({ color: 0xfff4d0, fog: false }),
+  new THREE.PlaneGeometry(2, 2),
+  new THREE.MeshBasicMaterial({ color: 0xfff4d0, map: sunTexture(), alphaTest: 0.5, fog: false, depthTest: false, depthWrite: false }),
 );
-sunDisc.position.set(0, 170, GORGE_Z);
+sunDisc.renderOrder = -10; // drawn first, so cliffs and ridges cut it cleanly instead of z-fighting it
+sunDisc.frustumCulled = false;
+sunDisc.position.set(0, 900, GORGE_Z - 2500);
 scene.add(sunDisc);
+
+// One colossus on the first plateau, off the descent line: you pass beneath its gaze.
+const colossus = createColossus(760, heightAt(760, -4800), -4800, 950);
+scene.add(colossus.group);
 
 // River: thin bright ribbon from the lake out through the gorge to the sea.
 const river = new THREE.Mesh(
@@ -198,6 +230,10 @@ bus.on('spectrum', (e) => spectrum.trigger(e));
 const flight = newFlight();
 flight.x = 0; flight.z = 0; flight.vx = 0; flight.vy = 0; flight.vz = -14; // on the summit, pushing off
 attach(flight, heightAt);
+{ // Test hook: #z=-4000 starts the run partway down (used for screenshots).
+  const mz = /z=(-?\d+)/.exec(location.hash), mx = /x=(-?\d+)/.exec(location.hash);
+  if (mz) { flight.z = +mz[1]; flight.x = mx ? +mx[1] : 0; flight.y = heightAt(flight.x, flight.z) + 2; attach(flight, heightAt); }
+}
 const read = createInput();
 let prevPitchIn = 0, prevFlare = false;
 let airHold = 0, wingsOpen = false; // wings open only after holding the button in the air; the ground and the fall are the default
@@ -291,7 +327,7 @@ function render() {
   const dLake = Math.hypot(flight.x, flight.z - VALLEY_Z, flight.y - lakeY);
   const lakeAng = 2 * Math.atan(LAKE_R / Math.max(dLake, 1));            // radians
   const sunAng = Math.min(14 * Math.PI / 180, Math.max(3.5 * Math.PI / 180, 1.5 * lakeAng));
-  const dSun = Math.hypot(flight.x, flight.z - GORGE_Z, flight.y - sunDisc.position.y);
+  const dSun = Math.hypot(flight.x - sunDisc.position.x, flight.z - sunDisc.position.z, flight.y - sunDisc.position.y);
   sunDisc.scale.setScalar(Math.tan(sunAng / 2) * dSun);
   sunDisc.lookAt(camera.position);
   (sunDisc.material as THREE.MeshBasicMaterial).color.setRGB(...sun.color);
@@ -333,6 +369,7 @@ function render() {
   camera.lookAt(flight.x - Math.sin(camYaw) * 4, flight.y - 1.6, flight.z - Math.cos(camYaw) * 4); // aim below him so he sits in the upper half: phones cut off the bottom of the canvas
   const fov = 55 + Math.max(0, 1.8 - camera.aspect) * 18 + Math.min(30, Math.max(0, speedOf(flight) - 30) * 0.25);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
+  colossus.update(performance.now() / 1000, flight.x, flight.y, flight.z);
   updateStreaks(rdt);
   renderer.render(scene, camera);
   hud();

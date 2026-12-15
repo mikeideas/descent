@@ -74,3 +74,8 @@ Caution: check each licence permits use in a shipped game and that the skeleton 
 - https://ianxmason.github.io/100style/
 - https://arxiv.org/pdf/2505.04002
 - https://arxiv.org/pdf/2601.07701
+
+## Status (2026-12-14)
+- Downloaded (approved by Michael): Quaternius Universal Animation Library 2 [Standard] zip, 17 MB, CC0, free portion only (the page does not say which clips; full 130+ is the $14.99 Source version). Saved to Michael's Downloads on his computer, not yet in the project.
+- Free Quaternius "Universal Base Characters" exists on the same itch page: candidate skinned humanoid. Not downloaded.
+- Purchases (surf $35, snowboard pack, wingsuit pack, Source $14.99): not done. Claude never enters card or PayPal details; Michael pays on the page, then shares the zip.
