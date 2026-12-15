@@ -173,6 +173,93 @@ sunDisc.frustumCulled = false;
 sunDisc.position.set(0, 900, GORGE_Z - 2500);
 scene.add(sunDisc);
 
+
+// Sky dome: deep cool blue overhead, pale haze at the horizon, a warm peach wash toward the gorge where the sun sets.
+const skyDome = (() => {
+  const g = new THREE.SphereGeometry(30000, 32, 20);
+  const pos = g.attributes.position as THREE.BufferAttribute, col = new Float32Array(pos.count * 3);
+  const top = [0.34, 0.46, 0.62], hor = [0.73, 0.77, 0.8], below = [0.62, 0.66, 0.7], warm = [1.0, 0.78, 0.58];
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), r = Math.hypot(x, y, z), ny = y / r;
+    const up = Math.pow(Math.max(0, ny), 0.55), dn = Math.min(1, Math.max(0, -ny) * 2);
+    const w = Math.pow(Math.max(0, -z / r), 5) * Math.max(0, 1 - Math.abs(ny - 0.04) * 2.2) * 0.65; // toward -z, low in the sky
+    for (let k = 0; k < 3; k++) {
+      let c = hor[k] + (top[k] - hor[k]) * up; c += (below[k] - c) * dn; c += (warm[k] - c) * w;
+      col[i * 3 + k] = c;
+    }
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const d = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
+  d.renderOrder = -20; d.frustumCulled = false;
+  return d;
+})();
+scene.add(skyDome);
+
+// Cairns: small stacked-stone markers beside the descent line. They give scale and a quiet trail to follow, down the whole range.
+{
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9a948c, roughness: 1, flatShading: true });
+  const geo = new THREE.IcosahedronGeometry(1, 0);
+  const N = 46, mesh = new THREE.InstancedMesh(geo, stoneMat, N * 3);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3();
+  let sd = 11; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+  let n = 0;
+  for (let i = 0; i < N; i++) {
+    const z = -500 - (i / N) * 12600 - r() * 120;
+    const side = i % 2 ? 1 : -1, x = side * (28 + r() * 40 + 10 * Math.sin(i * 0.7));
+    const base = heightAt(x, z);
+    let y = base;
+    for (let k = 0; k < 3; k++) {
+      const rad = (2.4 - k * 0.65) * (0.9 + r() * 0.3);
+      e.set(r() * 3, r() * 6, r() * 3); q.setFromEuler(e);
+      p3.set(x + (r() - 0.5) * 0.5, y + rad * 0.55, z + (r() - 0.5) * 0.5); s3.set(rad * 1.15, rad * 0.7, rad);
+      m4.compose(p3, q, s3); mesh.setMatrixAt(n++, m4); y += rad * 1.1;
+    }
+    addObstacle([x, base + 3, z, 2.6, 0, 0]);
+  }
+  mesh.count = n; scene.add(mesh);
+}
+
+// Snow spray: a little burst kicked up behind the board while surfing, thicker the faster you go.
+const SPRAY = 150;
+const sprayMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.06, 0),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, depthWrite: false }), SPRAY);
+sprayMesh.frustumCulled = false; sprayMesh.count = SPRAY;
+scene.add(sprayMesh);
+const sprayP = new Float32Array(SPRAY * 7); // x y z vx vy vz life
+{ const zero = new THREE.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < SPRAY; i++) sprayMesh.setMatrixAt(i, zero); }
+let sprayHead = 0;
+const sprayM = new THREE.Matrix4(), sprayQ = new THREE.Quaternion(), sprayS = new THREE.Vector3(), sprayV = new THREE.Vector3();
+function updateSpray(dt: number) {
+  const sp = speedOf(flight);
+  if (flight.grounded && sp > 12) {
+    const n = Math.min(4, Math.round(sp / 30) + 1);
+    for (let k = 0; k < n; k++) {
+      const i = sprayHead++ % SPRAY, o = i * 7, back = -1.1, side = (Math.random() - 0.5) * 1.6;
+      const sy = Math.sin(flight.yaw), cy = Math.cos(flight.yaw);
+      sprayP[o] = flight.x - back * sy + cy * side; // behind the board, spread across it
+      sprayP[o + 1] = flight.y - 1.0;
+      sprayP[o + 2] = flight.z - back * cy - sy * side;
+      sprayP[o + 3] = flight.vx * 0.25 + (Math.random() - 0.5) * 5 + cy * side * 1.5;
+      sprayP[o + 4] = 2 + Math.random() * 4 + sp * 0.04;
+      sprayP[o + 5] = flight.vz * 0.25 + (Math.random() - 0.5) * 5 - sy * side * 1.5;
+      sprayP[o + 6] = 0.9 + Math.random() * 0.5;
+    }
+  }
+  for (let i = 0; i < SPRAY; i++) {
+    const o = i * 7; let life = sprayP[o + 6];
+    if (life <= 0) continue;
+    life -= dt; sprayP[o + 6] = life;
+    sprayP[o + 4] -= 9 * dt; sprayP[o] += sprayP[o + 3] * dt; sprayP[o + 1] += sprayP[o + 4] * dt; sprayP[o + 2] += sprayP[o + 5] * dt;
+    sprayP[o + 3] *= 1 - 0.8 * dt; sprayP[o + 5] *= 1 - 0.8 * dt;
+    const gy = heightAt(sprayP[o], sprayP[o + 2]);
+    if (sprayP[o + 1] < gy) { sprayP[o + 1] = gy; sprayP[o + 4] = 0; }
+    const k = life > 0 ? Math.min(1, life * 2) : 0;
+    sprayV.set(sprayP[o], sprayP[o + 1], sprayP[o + 2]); sprayS.setScalar(k * (0.6 + (i % 4) * 0.25));
+    sprayM.compose(sprayV, sprayQ, sprayS); sprayMesh.setMatrixAt(i, sprayM);
+  }
+  sprayMesh.instanceMatrix.needsUpdate = true;
+}
+
 // One colossus on the first plateau, off the descent line: you pass beneath its gaze.
 const colossus = createColossus(760, heightAt(760, -4800), -4800, 950);
 scene.add(colossus.group);
@@ -370,6 +457,8 @@ function render() {
   const fov = 55 + Math.max(0, 1.8 - camera.aspect) * 18 + Math.min(30, Math.max(0, speedOf(flight) - 30) * 0.25);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
   colossus.update(performance.now() / 1000, flight.x, flight.y, flight.z);
+  skyDome.position.copy(camera.position);
+  updateSpray(rdt);
   updateStreaks(rdt);
   renderer.render(scene, camera);
   hud();
