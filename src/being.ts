@@ -10,8 +10,8 @@ export interface BeingState {
   speed: number;
 }
 
-const GRAV = -22;      // units/s² (the figure is 4.6 units tall, about 1.8 m)
-const DRAG = 3.2;      // how hard the air drags cloth along
+const GRAV = -13;      // units/s² (the figure is 4.6 units tall, about 1.8 m)
+const DRAG = 2.3;      // how hard the air drags cloth along
 
 /** A grid of particles pinned along its top row to points on the body. Optionally a closed ring (skirt). */
 class Cloth {
@@ -165,22 +165,22 @@ export function createBeing(scene: THREE.Scene) {
     if (e < 1) { const k = 1 / (e || 1e-6); p.x *= k; p.z = (e < 1e-6 ? rz : p.z * k); }
   };
   const crimson = (r: number, c: number, w: number): [number, number, number] => {
-    const f = 1 - 0.35 * (r / 10), edge = (c === 0 || c === w - 1) ? 1.15 : 1;
+    const f = 1 - 0.35 * (r / 13), edge = (c === 0 || c === w - 1) ? 1.15 : 1;
     return [0.30 * f * edge, 0.035 * f, 0.07 * f];
   };
-  const cape = new Cloth(scene, clothMat(), 7, 11, 0.16, 0.3, false,
-    Array.from({ length: 7 }, (_, c) => V(-0.48 + c * 0.16, 1.3, 0.3)),
+  const cape = new Cloth(scene, clothMat(), 9, 14, 0.17, 0.3, false,
+    Array.from({ length: 9 }, (_, c) => V(-0.68 + c * 0.17, 1.3, 0.3)),
     (p) => pushOut(p, -2.4, 1.25, 0.5, 0.34),
-    (r, c) => crimson(r, c, 7), 12, 1);
-  const scarf = new Cloth(scene, scarfMat, 3, 15, 0.1, 0.32, false,
+    (r, c) => crimson(r, c, 9), 12, 2.4);
+  const scarf = new Cloth(scene, scarfMat, 3, 24, 0.14, 0.32, false,
     [V(-0.1, 1.5, 0.2), V(0, 1.5, 0.22), V(0.1, 1.5, 0.2)],
     (p) => pushOut(p, -0.2, 1.7, 0.4, 0.3),
-    () => [1, 1, 1], 8, 1.4);
+    () => [1, 1, 1], 8, 2.6);
   const R = 0.46;
-  const skirt = new Cloth(scene, clothMat(), 10, 5, 2 * R * Math.sin(Math.PI / 10), 0.24, true,
+  const skirt = new Cloth(scene, clothMat(), 10, 7, 2 * R * Math.sin(Math.PI / 10), 0.24, true,
     Array.from({ length: 10 }, (_, c) => { const a = (c / 10) * Math.PI * 2; return V(Math.sin(a) * R * 1.0, 0.04, Math.cos(a) * R * 0.78); }),
-    (p) => pushOut(p, -1.6, 0.2, 0.48, 0.38),
-    (r, c) => [0.55 * (1 - r * 0.05), 0.40 * (1 - r * 0.05), 0.2 * (1 - r * 0.05)], 6, 0.6);
+    (p) => pushOut(p, -2.0, 0.2, 0.48, 0.38),
+    (r, c) => [0.55 * (1 - r * 0.04), 0.40 * (1 - r * 0.04), 0.2 * (1 - r * 0.04)], 6, 1.8);
   const cloths = [cape, scarf, skirt];
 
   let droop = 0.2, prone = 1, started = false, t = 0;
