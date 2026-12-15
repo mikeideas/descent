@@ -288,7 +288,7 @@ function render() {
     grounded: flight.grounded || !wingsOpen, speed: speedOf(flight) }, rdt, spectrum.toRGB());
 
   // Camera: behind and above, pitched down so the lake sits in the upper part of the frame.
-  const back = 30, up = 16;
+  const back = 22, up = 11; // closer, so the character and its cloth read
   let dYaw = Math.atan2(Math.sin(flight.yaw - camYaw), Math.cos(flight.yaw - camYaw));
   dYaw = Math.max(-0.9, Math.min(1.1, dYaw));            // never lose sight of the figure
   camYaw = flight.yaw - dYaw;
