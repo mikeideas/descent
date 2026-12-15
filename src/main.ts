@@ -214,6 +214,8 @@ const syncRotate = () => { rotate.style.display = portrait() ? 'flex' : 'none'; 
 addEventListener('resize', syncRotate); addEventListener('orientationchange', syncRotate); syncRotate();
 
 const RIDER_R = 1.6;
+const CAM_CLEAR = 1.8; // metres of snow clearance under the camera and its line of sight
+let camLift = 0;
 /** Push the rider out of rocks, kill the speed that went into them, and scrape a little off the rest. */
 function collide(f: typeof flight) {
   const cx = Math.floor(f.x / OB_CELL), cz = Math.floor(f.z / OB_CELL);
@@ -287,17 +289,23 @@ function render() {
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
     grounded: flight.grounded || !wingsOpen, speed: speedOf(flight) }, rdt, spectrum.toRGB());
 
-  // Camera: behind and above, pitched down so the lake sits in the upper part of the frame.
-  const back = 22, up = 11; // closer, so the character and its cloth read
+  // Camera: close behind the rider (runner-game framing: the character fills about half the frame height),
+  // and never below the snow: the line from the rider to the camera is kept above the terrain, rising instantly and settling slowly.
+  const back = 8, up = 3.4;
   let dYaw = Math.atan2(Math.sin(flight.yaw - camYaw), Math.cos(flight.yaw - camYaw));
   dYaw = Math.max(-0.9, Math.min(1.1, dYaw));            // never lose sight of the figure
   camYaw = flight.yaw - dYaw;
   camYaw += dYaw * (1 - Math.exp(-2.6 * rdt));           // slow follow, Journey-style
-  camera.position.set(flight.x + Math.sin(camYaw) * back, flight.y + up, flight.z + Math.cos(camYaw) * back);
-  const toLake = Math.atan2(lakeY - flight.y, Math.hypot(flight.x, flight.z - VALLEY_Z)); // negative when lake is below
-  const camPitch = Math.max(-0.75, Math.min(0.12, toLake - 0.3));
-  tmp.set(-Math.sin(camYaw) * Math.cos(camPitch), Math.sin(camPitch), -Math.cos(camYaw) * Math.cos(camPitch));
-  camera.lookAt(camera.position.x + tmp.x * 100, camera.position.y + tmp.y * 100, camera.position.z + tmp.z * 100);
+  const cx = flight.x + Math.sin(camYaw) * back, cz = flight.z + Math.cos(camYaw) * back, hy = flight.y + 2, cy = flight.y + up;
+  let need = 0;
+  for (let k = 1; k <= 12; k++) {
+    const t = k / 12;
+    const gy = heightAt(flight.x + (cx - flight.x) * t, flight.z + (cz - flight.z) * t);
+    need = Math.max(need, (gy + CAM_CLEAR - (hy + (cy - hy) * t)) / t);
+  }
+  camLift = need > camLift ? need : camLift + (need - camLift) * (1 - Math.exp(-3 * rdt));
+  camera.position.set(cx, Math.max(cy + camLift, heightAt(cx, cz) + CAM_CLEAR), cz);
+  camera.lookAt(flight.x - Math.sin(camYaw) * 14, flight.y + 1.2, flight.z - Math.cos(camYaw) * 14);
   const fov = 55 + Math.min(30, Math.max(0, speedOf(flight) - 30) * 0.25);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
   updateStreaks(rdt);

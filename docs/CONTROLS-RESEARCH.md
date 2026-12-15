@@ -86,3 +86,12 @@ Measured in the headless sim: hands-off glide cruises at about 150 units/s on th
 - Steep and Riders Republic: gameinformer.com Steep preview (2016/06/19); pcgamer.com/steep-review; bit-tech.net Steep review; magicgameworld.com Riders Republic controls guide; ora.it.com can you play Steep on the keyboard (low quality)
 - Mobile guidance: developer.apple.com/design/human-interface-guidelines/game-controls; developer.android.com/games/sdk/game-controller/common-pitfalls; unity.com/blog/video-game-controls-phone-or-computer; cursa.app touch controls for mobile games; abratabia.com best mobile controls; gamedeveloper.com virtual dual stick controls usability and mikey shorts case study
 - Camera: unrealengine.com tech blog six ingredients for a dynamic third person camera; psalms77.github.io Journey camera analysis (third party)
+
+## Motion capture sources (2026-12-14)
+Free, commercial use OK, no attribution unless noted. Nothing downloaded yet.
+- Quaternius Universal Animation Library 2: CC0, 130+ clips incl. parkour, glTF/FBX (fits Three.js directly). https://quaternius.com/packs/universalanimationlibrary2.html
+- Mixamo (Adobe ID needed): free for commercial games if the animation files are not redistributed on their own. https://www.mixamo.com
+- CMU Mocap Database (2,000+ clips, free incl. commercial; RancidMilk FBX conversion): https://rancidmilk.itch.io/free-character-animations
+- Rokoko free sports pack (12 clips) and Motion Library (150 free moves): https://rokoko.com/resources/rokoko-mocap-12-free-sports-animations
+- Reallusion ActorCore (some free), MoCap Online free sampler.
+- Surf/snowboard: only a paid pack found (CGTrader snow board animations, 50+). No free surf mocap found; plan is a procedural surf stance blended with mocap jumps, vaults, landings and falls.
