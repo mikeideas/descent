@@ -329,8 +329,9 @@ function render() {
   }
   camLift = need > camLift ? need : camLift + (need - camLift) * (1 - Math.exp(-3 * rdt));
   camera.position.set(cx, Math.max(cy + camLift, heightAt(cx, cz) + CAM_CLEAR), cz);
-  camera.lookAt(flight.x - Math.sin(camYaw) * 14, flight.y + 1.2, flight.z - Math.cos(camYaw) * 14);
-  const fov = 55 + Math.min(30, Math.max(0, speedOf(flight) - 30) * 0.25);
+  // Aim at the rider (a little ahead of him), never at a fixed far point: when the camera is lifted over rising snow the rider stays centred.
+  camera.lookAt(flight.x - Math.sin(camYaw) * 4, flight.y + 1.4, flight.z - Math.cos(camYaw) * 4);
+  const fov = 55 + Math.max(0, 1.8 - camera.aspect) * 18 + Math.min(30, Math.max(0, speedOf(flight) - 30) * 0.25);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
   updateStreaks(rdt);
   renderer.render(scene, camera);
