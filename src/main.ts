@@ -3,7 +3,7 @@
 // Composition (Michael, 2026-12-14): start on a summit, look down an enormous mountain; the lake is a tiny shining speck
 // high in the frame that swells slowly; the sun stays modest beside it until the very end.
 import * as THREE from 'three/webgpu';
-import { vertexColor, positionWorld, mx_noise_float } from 'three/tsl';
+import { vertexColor, positionWorld, mx_noise_float, time, vec3, float, smoothstep, mix, fract, sin } from 'three/tsl';
 import { Spectrum } from './spectrum';
 import { Bus } from './core/events';
 import { createLoop } from './core/loop';
@@ -15,6 +15,7 @@ import { sunAt } from './sun';
 import { createBeing } from './being';
 import { createColossus } from './colossus';
 import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './carve';
+import { RAPID_Z0, RAPID_Z1, RAPID_HALF, WAVE_SPACING, rapidX, waveHeight, flowAt } from './rapid';
 import { heightAt, baseHeightAt, colorAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
 
 let tier: Tier = pickTier();
@@ -323,6 +324,34 @@ function updateSpray(dt: number) {
 const colossus = createColossus(pathX(-4800) + 520, heightAt(pathX(-4800) + 520, -4800), -4800, 950);
 scene.add(colossus.group);
 
+// Rapid: a water strip draped on the channel. Its height and scroll follow the same field the rider feels (src/rapid.ts).
+// Standing waves are physics height too: the rider rides over them, so ground height for riding is terrain + wave.
+const rideH = (x: number, z: number) => heightAt(x, z) + waveHeight(x, z);
+{
+  const NZ = 360, NX = 10, z0 = RAPID_Z0 + 80, z1 = RAPID_Z1 - 80;
+  const pos = new Float32Array((NZ + 1) * (NX + 1) * 3), idx: number[] = [];
+  for (let i = 0; i <= NZ; i++) for (let j = 0; j <= NX; j++) {
+    const z = z0 + (z1 - z0) * (i / NZ), x = rapidX(z) + (j / NX - 0.5) * 2 * (RAPID_HALF + 6), o = (i * (NX + 1) + j) * 3;
+    pos[o] = x; pos[o + 1] = rideH(x, z) + 0.35; pos[o + 2] = z;
+    if (i < NZ && j < NX) { const a = i * (NX + 1) + j, b = a + NX + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx);
+  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  const wp = positionWorld.xz;
+  // Two scrolled noise copies (offset in time) hide the loop; foam where the wave crest is high.
+  const t = time, sc = float(26);
+  const n1 = mx_noise_float(vec3(wp.x.mul(0.16), wp.y.mul(0.05).add(t.mul(sc).mul(0.05)), 0));
+  const n2 = mx_noise_float(vec3(wp.x.mul(0.31).add(7), wp.y.mul(0.11).add(t.mul(sc).mul(0.11)), 3));
+  const ripple = n1.mul(0.6).add(n2.mul(0.4));
+  const wph = fract(float(RAPID_Z0).sub(wp.y).div(WAVE_SPACING)), wcrest = sin(wph.mul(Math.PI)).pow(4);
+  const crest = wcrest.mul(smoothstep(float(0.3), float(0.7), ripple).add(0.35)).add(smoothstep(float(0.62), float(0.9), ripple).mul(0.5));
+  const deep = vec3(0.12, 0.34, 0.45), shallow = vec3(0.55, 0.8, 0.85), foam = vec3(0.95, 0.98, 1.0);
+  mat.colorNode = mix(mix(deep, shallow, ripple), foam, crest.mul(0.8).clamp(0, 1));
+  mat.opacityNode = float(0.86);
+  scene.add(new THREE.Mesh(g, mat));
+}
+
 // River: thin bright ribbon from the lake out through the gorge to the sea.
 const river = new THREE.Mesh(
   new THREE.PlaneGeometry(14, 6000),
@@ -375,12 +404,12 @@ bus.on('spectrum', (e) => spectrum.trigger(e));
 
 const flight = newFlight();
 flight.x = 0; flight.z = 0; flight.vx = 0; flight.vy = 0; flight.vz = -14; // on the summit, pushing off
-attach(flight, heightAt);
+attach(flight, rideH);
 { // Test hook: #z=-4000 starts the run partway down (used for screenshots).
   const mz = /z=(-?\d+)/.exec(location.hash), mx = /x=(-?\d+)/.exec(location.hash);
   if (mz) { flight.z = +mz[1]; flight.x = mx ? +mx[1] : pathX(flight.z); flight.y = heightAt(flight.x, flight.z) + 2;
     const tx = pathX(flight.z - 70); flight.yaw = Math.atan2(-(tx - flight.x), 70);
-    flight.vx = -Math.sin(flight.yaw) * 50; flight.vz = -Math.cos(flight.yaw) * 50; attach(flight, heightAt); }
+    flight.vx = -Math.sin(flight.yaw) * 50; flight.vz = -Math.cos(flight.yaw) * 50; attach(flight, rideH); }
 }
 const read = createInput();
 const AUTO = /auto/.test(location.hash);
@@ -447,15 +476,15 @@ function step(dt: number) {
   if (flight.grounded) {
     wingsOpen = false; airHold = 0;
     if (c.flare && !prevFlare) { jump(flight); airHold = 0; }   // press to hop off the surface
-    else stepCarve(flight, c.roll, c.pitch > 0.5, dt, heightAt, c.pitch < -0.5); // stick down brakes, stick up tucks for speed
+    else stepCarve(flight, c.roll, c.pitch > 0.5, dt, rideH, c.pitch < -0.5, flowAt); // stick down brakes, stick up tucks for speed
   }
   if (!flight.grounded) {
     airHold = c.flare ? airHold + dt : 0;
     wingsOpen = airHold > 0.25;                       // hold the button in the air to open the wings
     stepFlight(flight, -c.pitch, c.roll, false, dt, wingsOpen);
-    if (!wingsOpen) fallAssist(flight, heightAt, dt);   // a hop is a hop: snap back down unless you open the wings
-    tryLand(flight, heightAt);
-    const rock = heightAt(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
+    if (!wingsOpen) fallAssist(flight, rideH, dt);   // a hop is a hop: snap back down unless you open the wings
+    tryLand(flight, rideH);
+    const rock = rideH(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
     if (flight.y < rock) flight.y = rock;
   }
   collide(flight);
