@@ -22,7 +22,7 @@ export function stepCarve(f: Flight, rollIn: number, brake: boolean, dt: number,
   const along = -sa / Math.sqrt(1 + sa * sa);          // sin of downhill angle: positive when heading downhill
   const drag = (0.0003 * s * s + 0.3) * (tuck ? 0.45 : 1) + (brake ? 9 : 0);
   s = Math.min(MAX_SPEED, Math.max(3, s + (G * along - drag) * dt));
-  f.yaw += -rollIn * 3.2 * Math.min(1.2, Math.max(0.5, s / 25)) * dt;
+  f.yaw += -rollIn * 1.6 * Math.min(1.2, Math.max(0.5, s / 25)) * dt;
   f.roll += (rollIn * 0.8 - f.roll) * Math.min(1, 6 * dt);
   f.pitch += (Math.atan(sa) - f.pitch) * Math.min(1, 8 * dt); // nose follows the ground
 

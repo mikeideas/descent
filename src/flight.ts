@@ -55,7 +55,7 @@ export function stepFlight(f: Flight, pitchIn: number, rollIn: number, flare: bo
   f.air += dt;
   const targetRoll = rollIn * 1.0;
   f.roll += (targetRoll - f.roll) * Math.min(1, 4.5 * dt);
-  const dyaw = -Math.sin(f.roll) * (wings ? 2.6 : 1.1) * dt;
+  const dyaw = -Math.sin(f.roll) * (wings ? 1.3 : 0.55) * dt;
   f.yaw += dyaw;
   // Arcade turn: the velocity swings with the heading; a hard bank costs a little speed.
   const c = Math.cos(dyaw), s = Math.sin(dyaw);
