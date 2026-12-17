@@ -15,7 +15,9 @@ import { sunAt } from './sun';
 import { createBeing } from './being';
 import { createColossus } from './colossus';
 import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './carve';
-import { heightAt, baseHeightAt, colorAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
+import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
+import { createGame, createOrbs } from './game';
+import { heightAt, baseHeightAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
 
 let tier: Tier = pickTier();
 const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -41,15 +43,15 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
     const h = baseHeightAt(x, z);
     pos.setXYZ(i, x, h, z);
     // Colour: base by height, then slope (steep faces go to dark rock), grain, and cool shadow tint on snow, so no stretch reads as flat white.
-    const c = colorAt(h);
+    const bm = biomeAt(progressAt(z)), c = bm.ground;
     const sl = Math.hypot(baseHeightAt(x + 45, z) - baseHeightAt(x - 45, z), baseHeightAt(x, z + 45) - baseHeightAt(x, z - 45)) / 90;
     const gn = grain(x, z), g2 = grain(x * 3.1 + 900, z * 3.1 - 400);
     const rockT = Math.min(1, Math.max(0, (sl - 0.75) / 0.7));
     const snowy = Math.min(1, Math.max(0, (h - 5600) / 900));
-    const lum = 0.82 + 0.3 * gn + 0.12 * (g2 - 0.5);
+    const lum = (0.82 + 0.3 * gn + 0.12 * (g2 - 0.5)) * (1 + bm.strata * Math.sin(h * 0.33 + gn * 4));
     let r = c[0] * lum, gg = c[1] * lum, b = c[2] * lum;
-    r += (0.3 - r) * rockT * 0.8; gg += (0.28 - gg) * rockT * 0.8; b += (0.3 - b) * rockT * 0.8; // dark rock where steep
-    const shade = Math.min(1, Math.max(0, (sl - 0.2) / 0.8)) * snowy * (1 - rockT);
+    r += (bm.rock[0] - r) * rockT * 0.8; gg += (bm.rock[1] - gg) * rockT * 0.8; b += (bm.rock[2] - b) * rockT * 0.8; // biome rock where steep
+    const shade = Math.min(1, Math.max(0, (sl - 0.2) / 0.8)) * snowy * (1 - rockT) * Math.max(0, 1 - bm.t * 6);
     r += (0.55 - r) * shade * 0.5; gg += (0.62 - gg) * shade * 0.5; b += (0.82 - b) * shade * 0.5; // blue shadow on steepening snow
     col[i * 3] = r; col[i * 3 + 1] = gg; col[i * 3 + 2] = b;
   }
@@ -63,24 +65,25 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
   scene.add(new THREE.Mesh(g, mat));
 }
 
-// Forest: instanced cones on the forest band (greybox stand-ins for the giant trees).
+// Trees: instanced cones, density, size and colour set by the region (pines, dry scrub, red-rock shrubs, blossom trees).
 {
   const count = tier === 'low' ? 3500 : 7000;
   const geo = new THREE.ConeGeometry(14, 90, 5);
   geo.translate(0, 45, 0);
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0x14261a, roughness: 1 }), count);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), count);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), cc = new THREE.Color();
   let n = 0, seed = 1;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  for (let tries = 0; tries < count * 12 && n < count; tries++) {
+  for (let tries = 0; tries < count * 14 && n < count; tries++) {
     const z = -300 - rnd() * 14000, x = pathX(z) + (rnd() - 0.5) * 5200;
-    const h = heightAt(x, z);
-    if (h < 120 || h > 6400) continue;
-    if (h > 4000 && rnd() > 0.25) continue;
-    const k = 0.7 + rnd() * 1.8;
+    const h = heightAt(x, z), bm = biomeAt(progressAt(z));
+    if (h < 40 || h > 6600) continue;
+    if (rnd() > bm.trees) continue;
+    const k = (0.7 + rnd() * 1.8) * bm.treeScale;
     p.set(x, h, z); s.set(k, k * (0.8 + rnd() * 1.2), k);
     m.compose(p, q, s);
-    mesh.setMatrixAt(n++, m);
+    mesh.setMatrixAt(n, m);
+    const v = 0.8 + rnd() * 0.45; cc.setRGB(bm.tree[0] * v, bm.tree[1] * v, bm.tree[2] * v); mesh.setColorAt(n, cc); n++;
   }
   mesh.count = n;
   scene.add(mesh);
@@ -95,7 +98,8 @@ function addObstacle(o: number[]) {
 }
 // Boulders and rock spires: near-field markers so speed and slope can be read against something, all the way down.
 {
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x8d877f, roughness: 1, flatShading: true });
+  const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), rcol = new THREE.Color();
+  const tint = (mesh: THREE.InstancedMesh, i: number, z: number) => { const bm = biomeAt(progressAt(z)), v = 0.85 + Math.random() * 0.4; rcol.setRGB(Math.min(1, bm.rock[0] * 1.5 * v + 0.12), Math.min(1, bm.rock[1] * 1.5 * v + 0.12), Math.min(1, bm.rock[2] * 1.5 * v + 0.12)); mesh.setColorAt(i, rcol); };
   const boulder = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), rockMat, tier === 'low' ? 1800 : 3500);
   const spire = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 5, 5), rockMat, tier === 'low' ? 250 : 500);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
@@ -111,19 +115,20 @@ function addObstacle(o: number[]) {
       const k = 3 + rnd() * rnd() * 24;
       e.set(rnd() * 3, rnd() * 6, rnd() * 3); q.setFromEuler(e);
       p.set(x, h + k * 0.3, z); sc.set(k, k * (0.6 + rnd() * 0.5), k * (0.8 + rnd() * 0.5));
-      m.compose(p, q, sc); boulder.setMatrixAt(nb++, m);
+      m.compose(p, q, sc); tint(boulder, nb, z); boulder.setMatrixAt(nb++, m);
       addObstacle([x, h + k * 0.3, z, k * 0.95, 0, 0]);
     } else if (ns < spire.count) {
       const k = 6 + rnd() * rnd() * 45;
       q.identity(); p.set(x, h + k * 1.2, z); sc.set(k * 0.35, k, k * 0.35);
-      m.compose(p, q, sc); spire.setMatrixAt(ns++, m);
+      m.compose(p, q, sc); tint(spire, ns, z); spire.setMatrixAt(ns++, m);
       addObstacle([x, h, z, k * 0.33, 1, h + k * 3.7]);
     }
   }
   boulder.count = nb; spire.count = ns;
   scene.add(boulder, spire);
 }
-scene.add(new THREE.HemisphereLight(0xdfe9f0, 0x3b3a2c, 0.85));
+const hemi = new THREE.HemisphereLight(0xdfe9f0, 0x3b3a2c, 0.85);
+scene.add(hemi);
 const dir = new THREE.DirectionalLight(0xfff0d8, 1.35);
 dir.position.set(-0.3, 0.6, -1).multiplyScalar(1000); // light comes from the valley side
 scene.add(dir);
@@ -176,23 +181,24 @@ sunDisc.position.set(0, 900, GORGE_Z - 2500);
 scene.add(sunDisc);
 
 
-// Sky dome: deep cool blue overhead, pale haze at the horizon, a warm peach wash toward the gorge where the sun sets.
+// Sky dome: vertex colours repainted as the regions change (zenith, horizon haze, and a warm wash toward the gorge where the sun sets).
 const skyDome = (() => {
   const g = new THREE.SphereGeometry(30000, 32, 20);
   const pos = g.attributes.position as THREE.BufferAttribute, col = new Float32Array(pos.count * 3);
-  const top = [0.34, 0.46, 0.62], hor = [0.73, 0.77, 0.8], below = [0.62, 0.66, 0.7], warm = [1.0, 0.78, 0.58];
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), r = Math.hypot(x, y, z), ny = y / r;
-    const up = Math.pow(Math.max(0, ny), 0.55), dn = Math.min(1, Math.max(0, -ny) * 2);
-    const w = Math.pow(Math.max(0, -z / r), 5) * Math.max(0, 1 - Math.abs(ny - 0.04) * 2.2) * 0.65; // toward -z, low in the sky
-    for (let k = 0; k < 3; k++) {
-      let c = hor[k] + (top[k] - hor[k]) * up; c += (below[k] - c) * dn; c += (warm[k] - c) * w;
-      col[i * 3 + k] = c;
-    }
-  }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const d = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false }));
   d.renderOrder = -20; d.frustumCulled = false;
+  (d.userData as { paint: (top: RGB, hor: RGB, warm: RGB) => void }).paint = (top, hor, warm) => {
+    const below = [hor[0] * 0.85, hor[1] * 0.87, hor[2] * 0.88];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), r = Math.hypot(x, y, z), ny = y / r;
+      const up = Math.pow(Math.max(0, ny), 0.55), dn = Math.min(1, Math.max(0, -ny) * 2);
+      const w = Math.pow(Math.max(0, -z / r), 5) * Math.max(0, 1 - Math.abs(ny - 0.04) * 2.2) * 0.65;
+      for (let k = 0; k < 3; k++) { let c = hor[k] + (top[k] - hor[k]) * up; c += (below[k] - c) * dn; c += (warm[k] - c) * w; col[i * 3 + k] = c; }
+    }
+    (g.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+  };
+  (d.userData as { paint: (a: RGB, b: RGB, c: RGB) => void }).paint([0.34, 0.46, 0.62], [0.73, 0.77, 0.8], [1.0, 0.78, 0.58]);
   return d;
 })();
 scene.add(skyDome);
@@ -221,6 +227,37 @@ scene.add(skyDome);
   mesh.count = n; scene.add(mesh);
 }
 
+
+// Light orbs: trails that follow the channel, and arcs over every kicker that reward staying airborne.
+const orbPositions: [number, number, number][] = [];
+{
+  let sd = 5; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+  for (let sgi = 0; sgi < 80; sgi++) {
+    const z0 = -250 - sgi * 170, amp = 7 + r() * 10, ph = r() * 6, off = (r() - 0.5) * 16;
+    for (let k = 0; k < 10; k++) { const z = z0 - k * 9, x = pathX(z) + off + amp * Math.sin(k * 0.55 + ph); orbPositions.push([x, heightAt(x, z) + 2.6, z]); }
+  }
+  for (let i = 0; i < RAMP_COUNT; i++) {
+    const zl = rampZ(i);
+    for (let k = 1; k <= 8; k++) { const z = zl - k * 6.5, x = rampX(z); orbPositions.push([x, heightAt(x, z) + 3 + 7 * Math.sin(Math.PI * k / 9), z]); }
+  }
+}
+const orbs = createOrbs(scene, orbPositions);
+const game = createGame();
+const nearSet = new Set<number[]>();
+function nearMiss(f: typeof flight) {
+  if (speedOf(f) < 24) return;
+  const cx = Math.floor(f.x / OB_CELL), cz = Math.floor(f.z / OB_CELL);
+  for (let ix = cx - 1; ix <= cx + 1; ix++) for (let iz = cz - 1; iz <= cz + 1; iz++) {
+    const cell = obGrid.get(obKey(ix, iz)); if (!cell) continue;
+    for (const o of cell) {
+      let dx = f.x - o[0], dy = f.y - o[1], dz = f.z - o[2];
+      if (o[4] === 1) { if (f.y > o[5] + 2 || f.y < o[1] - 2) continue; dy = 0; }
+      const gap = Math.hypot(dx, dy, dz) - o[3] - RIDER_R;
+      if (gap > 0.1 && gap < 3.2 && o[3] > 2.5 && !nearSet.has(o)) { nearSet.add(o); game.near(); }
+      else if (gap > 20 && nearSet.has(o)) nearSet.delete(o);
+    }
+  }
+}
 
 // Kickers and gates: a ramp every ~170 m with a ring of light hanging just past its lip. Pop off the ramp, hold the button for wings, thread the ring for a speed kick.
 const gatePos: { x: number; y: number; z: number; passed: boolean }[] = [];
@@ -265,7 +302,7 @@ function updateGates(dt: number) {
       g.passed = true; gatePulse[gi] = 1;
       const s = Math.hypot(flight.vx, flight.vz), k = Math.min(1.15, (s + 9) / Math.max(s, 1));
       flight.vx *= k; flight.vz *= k;           // a kick of speed, not a stop
-      bus.emit('spectrum', 'updraft');
+      bus.emit('spectrum', 'updraft'); game.gate();
     }
   }
   for (let i = 0; i < RAMP_COUNT; i++) {
@@ -460,6 +497,11 @@ function step(dt: number) {
   }
   collide(flight);
   updateGates(dt);
+  nearMiss(flight);
+  const prog = Math.min(1, Math.max(0, -flight.z / -VALLEY_Z));
+  orbs.update(dt, flight.x, flight.y, flight.z, 4.8, () => {
+    if (game.orb()) { const sp = Math.hypot(flight.vx, flight.vz), k = Math.min(1.05, (sp + 3) / Math.max(sp, 1)); flight.vx *= k; flight.vz *= k; } });
+  game.update(dt, flight.grounded, speedOf(flight), flight.vy, wingsOpen, prog, biomeAt(prog).name, biomeIndex(prog) + 1);
   prevFlare = c.flare;
   if (c.flare) bus.emit('spectrum', 'updraft');
   else if (c.pitch < -0.5 && prevPitchIn >= -0.5) bus.emit('spectrum', 'dive');
@@ -491,6 +533,16 @@ function render() {
   glow.material.color.setRGB(...sun.color);
   glow.scale.setScalar(1800 + 3000 * progress);
 
+  {
+    const bm = biomeAt(progress);
+    if (frames % 6 === 0) (skyDome.userData as { paint: (a: RGB, b: RGB, c: RGB) => void }).paint(bm.skyTop, bm.horizon, bm.warm);
+    (scene.background as THREE.Color).setRGB(bm.horizon[0], bm.horizon[1], bm.horizon[2]);
+    (scene.fog as THREE.FogExp2).color.setRGB(bm.horizon[0], bm.horizon[1], bm.horizon[2]);
+    hemi.color.setRGB(bm.horizon[0] * 0.3 + 0.7, bm.horizon[1] * 0.3 + 0.7, bm.horizon[2] * 0.3 + 0.7);
+    dir.color.setRGB(bm.light[0], bm.light[1], bm.light[2]);
+    (sprayMesh.material as THREE.MeshBasicMaterial).color.setRGB(Math.min(1, bm.ground[0] * 0.5 + 0.55), Math.min(1, bm.ground[1] * 0.5 + 0.55), Math.min(1, bm.ground[2] * 0.5 + 0.55));
+    game.renderHud();
+  }
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
     grounded: flight.grounded || !wingsOpen, speed: speedOf(flight) }, rdt, spectrum.toRGB());
 
