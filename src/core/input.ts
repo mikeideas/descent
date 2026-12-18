@@ -1,13 +1,14 @@
 // Keyboard, gamepad and on-screen touch controls to two analog axes (pitch, roll) and a flare/hop button.
 // Touch: a floating stick anywhere in the left half (appears under the thumb) (drag up = nose up, left/right = steer), a big button at bottom right
 // (tap = hop from the surface, hold = flare in the air). Controls are shown only on touch devices.
-export interface Controls { pitch: number; roll: number; flare: boolean }
+export interface Controls { pitch: number; roll: number; flare: boolean; space: boolean; shift: boolean; interact: boolean }
 
 const SIZE = 150, KNOB = 64, R = 48; // px
 
 export function createInput() {
   const keys = new Set<string>();
-  addEventListener('keydown', (e) => keys.add(e.code));
+  let interactP = false, interactLabel: HTMLElement | null = null;
+  addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'KeyE' && !e.repeat) interactP = true; });
   addEventListener('keyup', (e) => keys.delete(e.code));
 
   let sx = 0, sy = 0;           // stick deflection -1..1 (y: up is negative)
@@ -59,6 +60,12 @@ export function createInput() {
       '-webkit-user-select:none;user-select:none;text-align:center;padding:0 14px;box-sizing:border-box');
     btn.textContent = 'HOP · HOLD WINGS';
     document.body.appendChild(btn);
+    const ib = css(document.createElement('div'),
+      `position:fixed;right:calc(30px + env(safe-area-inset-right));bottom:calc(${SIZE + 16}px + env(safe-area-inset-bottom));width:84px;height:44px;border-radius:22px;` +
+      'background:rgba(244,239,224,0.12);border:2px solid rgba(244,239,224,0.35);touch-action:none;z-index:3;display:flex;align-items:center;justify-content:center;' +
+      'font:600 11px system-ui;letter-spacing:.08em;color:rgba(244,239,224,0.85);-webkit-user-select:none;user-select:none');
+    ib.textContent = 'GET OFF'; interactLabel = ib; document.body.appendChild(ib);
+    ib.addEventListener('pointerdown', (e) => { interactP = true; e.preventDefault(); e.stopPropagation(); });
     const on = (e: PointerEvent) => { flareHeld = true; btn.setPointerCapture(e.pointerId); btn.style.background = 'rgba(244,239,224,0.35)'; e.preventDefault(); };
     const off = () => { flareHeld = false; btn.style.background = 'rgba(244,239,224,0.12)'; };
     btn.addEventListener('pointerdown', on);
@@ -66,7 +73,7 @@ export function createInput() {
     btn.addEventListener('pointercancel', off);
   }
 
-  return (): Controls => {
+  const read = (): Controls => {
     let pitch = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
     let roll = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
     let flare = keys.has('Space') || keys.has('ShiftLeft') || keys.has('ShiftRight') || flareHeld;
@@ -77,6 +84,9 @@ export function createInput() {
       if (Math.abs(gp.axes[0]) > 0.12) roll = gp.axes[0];
       flare = flare || !!gp.buttons[0]?.pressed;
     }
-    return { pitch, roll, flare };
+    const interact = interactP || !!gp?.buttons[2]?.pressed && !wasPad; wasPad = !!gp?.buttons[2]?.pressed; interactP = false;
+    return { pitch, roll, flare, space: keys.has('Space') || flareHeld || !!gp?.buttons[0]?.pressed, shift: keys.has('ShiftLeft') || keys.has('ShiftRight') || (!!gp && Math.hypot(gp.axes[0], gp.axes[1]) > 0.85), interact };
   };
+  let wasPad = false;
+  return Object.assign(read, { setLabel(t: string) { if (interactLabel && interactLabel.textContent !== t) interactLabel.textContent = t; } });
 }

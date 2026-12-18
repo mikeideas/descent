@@ -8,6 +8,7 @@ export interface BeingState {
   yaw: number; pitch: number; roll: number;
   grounded: boolean;
   speed: number;
+  foot?: boolean; phase?: number; stride?: number; air?: boolean; // on foot: running pose
 }
 
 const GRAV = -13;      // units/s² (the figure is 4.6 units tall, about 1.8 m)
@@ -130,10 +131,13 @@ export function createBeing(scene: THREE.Scene) {
   add(new THREE.CylinderGeometry(0.11, 0.13, 0.3, 10), skin, body, 0, 1.5, 0);                       // neck
   const head = add(new THREE.SphereGeometry(0.29, 16, 12), skin, body, 0, 1.96, 0); head.scale.set(0.9, 1.12, 1);
   const cap = add(new THREE.SphereGeometry(0.31, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), hair, body, 0, 2.0, 0.04); cap.scale.set(0.93, 1.12, 1.06); // hair
-  add(new THREE.CapsuleGeometry(0.16, 1.75, 4, 10), trouser, body, -0.22, -1.1, 0);                     // legs
-  add(new THREE.CapsuleGeometry(0.16, 1.75, 4, 10), trouser, body, 0.22, -1.1, 0);
-  const boots = new THREE.CapsuleGeometry(0.19, 0.4, 4, 10);                                            // boots
-  add(boots, boot, body, -0.22, -2.1, -0.03); add(boots, boot, body, 0.22, -2.1, -0.03);
+  const mkLeg = (sx: number) => {
+    const g = new THREE.Group(); g.position.set(sx, -0.1, 0);
+    add(new THREE.CapsuleGeometry(0.16, 1.75, 4, 10), trouser, g, 0, -1.0, 0);
+    add(new THREE.CapsuleGeometry(0.19, 0.4, 4, 10), boot, g, 0, -2.0, -0.03);
+    body.add(g); return g;
+  };
+  const legL = mkLeg(-0.22), legR = mkLeg(0.22);                                                          // legs pivot at the hips so they can swing
   const beltM = add(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 16), belt, body, 0, 0.1, 0); beltM.scale.set(1.0, 1, 0.72);
   const armGeo = (sign: number) => {
     const g = new THREE.CapsuleGeometry(0.1, 1.6, 4, 8);             // sleeve, shoulder to wrist
@@ -191,19 +195,30 @@ export function createBeing(scene: THREE.Scene) {
   function update(s: BeingState, dt: number, rgb: [number, number, number]) {
     t += dt;
     root.position.set(s.x, s.y, s.z);
-    root.rotation.set(s.grounded ? s.pitch * 0.5 : s.pitch, s.yaw, -s.roll);
-    // Prone in the air (wingsuit), upright and leaning forward while carving.
     const k = Math.min(1, 6 * dt);
-    prone += ((s.grounded ? 0 : 1) - prone) * k;
-    droop += ((s.grounded ? 1.1 : 0.12) - droop) * k;
-    body.rotation.x = -Math.PI / 2 * prone + (s.grounded ? 0.45 : 0);
-    body.position.y = s.grounded ? 1.1 : 0; // upright: hips high enough that the feet meet the surface
-    stance += ((s.grounded ? 1.25 : 0) - stance) * k;
-    body.rotation.y = stance;
-    boardK += ((s.grounded ? 1 : 0) - boardK) * k;
-    board.visible = boardK > 0.05; board.scale.set(boardK, 0.16, boardK);
-    armL.rotation.z = droop; armR.rotation.z = -droop;
-    armL.rotation.y = armR.rotation.y = 0;
+    if (s.foot) { // on foot: upright, facing the way it runs, legs and arms swinging
+      root.rotation.set(0, s.yaw, -s.roll * 0.5);
+      prone += (0 - prone) * k; droop += (1.25 - droop) * k; stance += (0 - stance) * Math.min(1, 14 * dt); boardK += (0 - boardK) * Math.min(1, 14 * dt);
+      const ph = s.phase ?? 0, am = s.stride ?? 0, air = !!s.air;
+      body.rotation.set(-0.08 - am * 0.28, stance, 0); body.position.y = 0;
+      legL.rotation.x = air ? -0.9 : Math.sin(ph) * 1.0 * am; legR.rotation.x = air ? 0.5 : -Math.sin(ph) * 1.0 * am;
+      armL.rotation.x = air ? -1.2 : -Math.sin(ph) * 0.9 * am; armR.rotation.x = air ? -0.8 : Math.sin(ph) * 0.9 * am;
+      armL.rotation.z = droop - (air ? 0.9 : 0); armR.rotation.z = -droop + (air ? 0.9 : 0);
+      board.visible = false;
+    } else {
+      root.rotation.set(s.grounded ? s.pitch * 0.5 : s.pitch, s.yaw, -s.roll);
+      // Prone in the air (wingsuit), upright and leaning forward while carving.
+      prone += ((s.grounded ? 0 : 1) - prone) * k;
+      droop += ((s.grounded ? 1.1 : 0.12) - droop) * k;
+      body.rotation.x = -Math.PI / 2 * prone + (s.grounded ? 0.45 : 0);
+      body.position.y = s.grounded ? 1.1 : 0; // upright: hips high enough that the feet meet the surface
+      stance += ((s.grounded ? 1.25 : 0) - stance) * k;
+      body.rotation.y = stance;
+      boardK += ((s.grounded ? 1 : 0) - boardK) * k;
+      board.visible = boardK > 0.05; board.scale.set(boardK, 0.16, boardK);
+      armL.rotation.z = droop; armR.rotation.z = -droop;
+      armL.rotation.y = armR.rotation.y = 0; armL.rotation.x = armR.rotation.x = 0; legL.rotation.x = legR.rotation.x = 0;
+    }
     // The scarf carries the spectrum colour; everything else is cloth.
     tint.setRGB(rgb[0], rgb[1], rgb[2]);
     scarfMat.emissive.copy(tint);

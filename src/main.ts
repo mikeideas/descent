@@ -18,6 +18,7 @@ import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './car
 import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
 import { createGame, createOrbs } from './game';
 import { createMotes } from './motes';
+import { stepFoot, newFoot, FOOT, JOG, SPRINT } from './foot';
 import { heightAt, baseHeightAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
 
 let tier: Tier = pickTier();
@@ -425,6 +426,12 @@ const motes = createMotes(scene);
 const read = createInput();
 const AUTO = /auto/.test(location.hash);
 let prevPitchIn = 0, prevFlare = false;
+// On foot (E): hop off the board, run, jump, sprint; E near the board gets back on.
+let onFoot = false; const foot = newFoot();
+const dropBoard = new THREE.Mesh((() => { const g = new THREE.CapsuleGeometry(0.5, 3.6, 4, 12); g.rotateX(Math.PI / 2); return g; })(), new THREE.MeshStandardMaterial({ color: 0xf1e6cc, roughness: 0.5 }));
+dropBoard.scale.set(1, 0.16, 1); dropBoard.visible = false; dropBoard.rotation.order = 'YXZ'; scene.add(dropBoard);
+const brd = { x: 0, y: 0, z: 0, yaw: 0, sp: 0 };
+const BOARD_REACH = 11;
 let airHold = 0, wingsOpen = false; // wings open only after holding the button in the air; the ground and the fall are the default
 
 // Landscape only: ask for the orientation lock where the browser allows it, otherwise pause behind a rotate prompt.
@@ -480,10 +487,39 @@ function collide(f: typeof flight) {
 function step(dt: number) {
   if (portrait()) return;
   const c = read();
-  if (AUTO) { // test autopilot (#auto): follows the channel so screenshots and demo captures show real riding
+  if (AUTO && !onFoot) { // test autopilot (#auto): follows the channel so screenshots and demo captures show real riding
     const tx = pathX(flight.z - 70), want = Math.atan2(-(tx - flight.x), 70), err = Math.atan2(Math.sin(want - flight.yaw), Math.cos(want - flight.yaw));
     c.roll = Math.max(-1, Math.min(1, -err * 2.2));
   }
+  if (c.interact) {
+    if (!onFoot) { // hop off: the board slides on without you
+      onFoot = true; wingsOpen = false; airHold = 0;
+      const sp = Math.hypot(flight.vx, flight.vz);
+      brd.x = flight.x; brd.z = flight.z; brd.yaw = flight.yaw; brd.sp = flight.grounded ? sp : sp * 0.5; brd.y = heightAt(brd.x, brd.z) + 0.3;
+      dropBoard.visible = true;
+      foot.sp = Math.min(sp, SPRINT * 1.4); foot.buf = 0; foot.coyote = 0.1;
+      const k = foot.sp / Math.max(sp, 1e-3); flight.vx *= k; flight.vz *= k;
+      if (flight.grounded) { flight.y = heightAt(flight.x, flight.z) + FOOT; flight.vy = 3; flight.grounded = false; } // a little hop off
+      flight.pitch = 0; flight.roll = 0; flight.alpha = 0;
+    } else if (Math.hypot(flight.x - brd.x, flight.z - brd.z) < BOARD_REACH && Math.abs(flight.y - FOOT - heightAt(flight.x, flight.z)) < 4) {
+      onFoot = false; dropBoard.visible = false; // back on: take the board's heading and a push
+      flight.yaw = brd.yaw; const s0 = Math.max(JOG, brd.sp * 0.8);
+      flight.vx = -Math.sin(flight.yaw) * s0; flight.vz = -Math.cos(flight.yaw) * s0;
+      flight.x = brd.x; flight.z = brd.z; attach(flight, heightAt); prevFlare = true;
+    }
+  }
+  if (onFoot) {
+    stepFoot(flight, foot, { fwd: -c.pitch, turn: c.roll, sprint: c.shift, jump: c.space && !prevFlare }, dt, heightAt);
+    flight.pitch = 0; flight.roll = c.roll * 0.0;
+    // the board slides on and slows to a stop
+    const dx = -Math.sin(brd.yaw), dz = -Math.cos(brd.yaw), sa = (heightAt(brd.x + dx * 2, brd.z + dz * 2) - heightAt(brd.x - dx * 2, brd.z - dz * 2)) / 4;
+    brd.sp = Math.max(0, brd.sp + (9.8 * (-sa) / Math.sqrt(1 + sa * sa) - 0.4 * brd.sp * 0.1 - 2.5) * dt);
+    brd.x += dx * brd.sp * dt; brd.z += dz * brd.sp * dt; brd.y += (heightAt(brd.x, brd.z) + 0.3 - brd.y) * Math.min(1, 12 * dt);
+    dropBoard.position.set(brd.x, brd.y, brd.z); dropBoard.rotation.set(Math.atan(sa), brd.yaw, 0);
+    const near = Math.hypot(flight.x - brd.x, flight.z - brd.z) < BOARD_REACH;
+    read.setLabel(near ? 'BOARD' : 'GET OFF');
+  } else read.setLabel('GET OFF');
+  if (!onFoot) {
   if (flight.grounded) {
     wingsOpen = false; airHold = 0;
     if (c.flare && !prevFlare) { jump(flight); airHold = 0; }   // press to hop off the surface
@@ -498,13 +534,14 @@ function step(dt: number) {
     const rock = heightAt(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
     if (flight.y < rock) flight.y = rock;
   }
+  }
   collide(flight);
   updateGates(dt);
   nearMiss(flight);
   const prog = Math.min(1, Math.max(0, -flight.z / -VALLEY_Z));
   orbs.update(dt, flight.x, flight.y, flight.z, 4.8, () => {
     if (game.orb()) { const sp = Math.hypot(flight.vx, flight.vz), k = Math.min(1.05, (sp + 3) / Math.max(sp, 1)); flight.vx *= k; flight.vz *= k; } });
-  game.update(dt, flight.grounded, speedOf(flight), flight.vy, wingsOpen, prog, biomeAt(prog).name, biomeIndex(prog) + 1);
+  game.update(dt, flight.grounded && !onFoot || onFoot, speedOf(flight), flight.vy, wingsOpen, prog, biomeAt(prog).name, biomeIndex(prog) + 1);
   prevFlare = c.flare;
   if (c.flare) bus.emit('spectrum', 'updraft');
   else if (c.pitch < -0.5 && prevPitchIn >= -0.5) bus.emit('spectrum', 'dive');
@@ -515,7 +552,7 @@ function step(dt: number) {
 
 let backend = '?';
 let progress = 0;
-const hud = createHud(() => `${backend} ${tier} ${flight.grounded ? 'carve' : wingsOpen ? 'wings' : 'fall'} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
+const hud = createHud(() => `${backend} ${tier} ${onFoot ? 'foot' : flight.grounded ? 'carve' : wingsOpen ? 'wings' : 'fall'} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
 let frames = 0, acc = 0, lastT = performance.now();
 const tmp = new THREE.Vector3();
 let camYaw = 0; // the camera follows the heading with lag, so turning swings the figure across the frame instead of orbiting the view
@@ -548,7 +585,8 @@ function render() {
     game.renderHud();
   }
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
-    grounded: flight.grounded || !wingsOpen, speed: speedOf(flight) }, rdt, spectrum.toRGB());
+    grounded: onFoot || flight.grounded || !wingsOpen, speed: speedOf(flight),
+    foot: onFoot, phase: foot.phase, stride: Math.min(1, Math.abs(foot.sp) / JOG) * (flight.grounded ? 1 : 0.4), air: onFoot && !flight.grounded }, rdt, spectrum.toRGB());
 
   // Camera: close behind the rider (runner-game framing: the character fills about half the frame height),
   // and never below the snow: the line from the rider to the camera is kept above the terrain, rising instantly and settling slowly.
