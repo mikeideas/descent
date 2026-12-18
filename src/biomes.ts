@@ -2,7 +2,7 @@
 export type RGB = [number, number, number];
 export interface Biome { t: number; name: string; ground: RGB; rock: RGB; skyTop: RGB; horizon: RGB; warm: RGB; tree: RGB; trees: number; treeScale: number; strata: number; light: RGB }
 const B: Biome[] = [
-  { t: 0.00, name: 'THE WHITE ROOF',     ground: [0.80, 0.82, 0.88], rock: [0.36, 0.34, 0.34], skyTop: [0.34, 0.46, 0.62], horizon: [0.73, 0.77, 0.80], warm: [1.0, 0.78, 0.58], tree: [0.08, 0.15, 0.12], trees: 0.04, treeScale: 1.0, strata: 0, light: [1.0, 0.95, 0.86] },
+  { t: 0.00, name: 'EMBER RIDGE',        ground: [0.24, 0.17, 0.18], rock: [0.12, 0.09, 0.11], skyTop: [0.20, 0.13, 0.36], horizon: [0.97, 0.52, 0.34], warm: [1.0, 0.45, 0.22], tree: [0.10, 0.05, 0.06], trees: 0.03, treeScale: 0.8, strata: 0.06, light: [1.0, 0.80, 0.62] },
   { t: 0.17, name: 'SUNSTONE MESAS',     ground: [0.86, 0.55, 0.33], rock: [0.52, 0.28, 0.20], skyTop: [0.42, 0.38, 0.62], horizon: [0.96, 0.72, 0.52], warm: [1.0, 0.70, 0.42], tree: [0.42, 0.30, 0.10], trees: 0.16, treeScale: 0.55, strata: 0.16, light: [1.0, 0.86, 0.70] },
   { t: 0.34, name: 'CRIMSON CANYON',     ground: [0.72, 0.26, 0.18], rock: [0.34, 0.14, 0.14], skyTop: [0.30, 0.20, 0.42], horizon: [0.96, 0.52, 0.38], warm: [1.0, 0.55, 0.30], tree: [0.30, 0.10, 0.08], trees: 0.10, treeScale: 0.5, strata: 0.22, light: [1.0, 0.76, 0.62] },
   { t: 0.50, name: 'GOLDEN STEPPE',      ground: [0.80, 0.68, 0.28], rock: [0.46, 0.36, 0.24], skyTop: [0.30, 0.50, 0.74], horizon: [0.96, 0.86, 0.60], warm: [1.0, 0.82, 0.50], tree: [0.36, 0.40, 0.10], trees: 0.30, treeScale: 0.7, strata: 0.05, light: [1.0, 0.92, 0.76] },

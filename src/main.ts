@@ -17,6 +17,7 @@ import { createColossus } from './colossus';
 import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './carve';
 import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
 import { createGame, createOrbs } from './game';
+import { createMotes } from './motes';
 import { heightAt, baseHeightAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
 
 let tier: Tier = pickTier();
@@ -25,7 +26,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, TIERS[tier].pixelRatio)
 renderer.setSize(window.innerWidth, window.innerHeight);
 document.body.appendChild(renderer.domElement);
 
-const SKY = 0xb9c4cc;
+const SKY = 0xe58a5c;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.FogExp2(SKY, 0.00011); // depth layers: far ranges fade to haze
@@ -51,8 +52,9 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
     const lum = (0.82 + 0.3 * gn + 0.12 * (g2 - 0.5)) * (1 + bm.strata * Math.sin(h * 0.33 + gn * 4));
     let r = c[0] * lum, gg = c[1] * lum, b = c[2] * lum;
     r += (bm.rock[0] - r) * rockT * 0.8; gg += (bm.rock[1] - gg) * rockT * 0.8; b += (bm.rock[2] - b) * rockT * 0.8; // biome rock where steep
-    const shade = Math.min(1, Math.max(0, (sl - 0.2) / 0.8)) * snowy * (1 - rockT) * Math.max(0, 1 - bm.t * 6);
+    const shade = Math.min(1, Math.max(0, (sl - 0.2) / 0.8)) * snowy * (1 - rockT) * 0;
     r += (0.55 - r) * shade * 0.5; gg += (0.62 - gg) * shade * 0.5; b += (0.82 - b) * shade * 0.5; // blue shadow on steepening snow
+    { const crack = Math.pow(Math.max(0, g2 - 0.62) * 2.6, 2) * Math.max(0, 1 - bm.t * 5); r += crack * 1.4; gg += crack * 0.45; b += crack * 0.1; } // ember cracks glowing in the dark rock
     col[i * 3] = r; col[i * 3 + 1] = gg; col[i * 3 + 2] = b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -272,7 +274,7 @@ const gatePos: { x: number; y: number; z: number; passed: boolean }[] = [];
       const x = xc - W / 2 + (b2 / NX) * W, z = zc + L * 0.62 - (a2 / NZ) * L, u = z - zc;
       pos.set([x, heightAt(x, z) + 0.15, z], vi * 3);
       const lip = Math.max(0, 1 - Math.abs(u) / 2.2), edge = Math.min(1, Math.abs(x - xc) / 20);
-      col.set([0.5 + 0.5 * lip - edge * 0.12, 0.72 + 0.03 * lip - edge * 0.12, 0.93 - 0.5 * lip - edge * 0.1], vi * 3); // icy blue ramp, warm bright lip
+      col.set([0.2 + 0.8 * lip - edge * 0.05, 0.18 + 0.62 * lip - edge * 0.04, 0.4 - 0.2 * lip - edge * 0.06], vi * 3); // deep indigo ramp, bright gold lip: reads against every region
       vi++;
     }
     for (let a2 = 0; a2 < NZ; a2++) for (let b2 = 0; b2 < NX; b2++) {
@@ -419,6 +421,7 @@ attach(flight, heightAt);
     const tx = pathX(flight.z - 70); flight.yaw = Math.atan2(-(tx - flight.x), 70);
     flight.vx = -Math.sin(flight.yaw) * 50; flight.vz = -Math.cos(flight.yaw) * 50; attach(flight, heightAt); }
 }
+const motes = createMotes(scene);
 const read = createInput();
 const AUTO = /auto/.test(location.hash);
 let prevPitchIn = 0, prevFlare = false;
@@ -536,11 +539,12 @@ function render() {
   {
     const bm = biomeAt(progress);
     if (frames % 6 === 0) (skyDome.userData as { paint: (a: RGB, b: RGB, c: RGB) => void }).paint(bm.skyTop, bm.horizon, bm.warm);
-    (scene.background as THREE.Color).setRGB(bm.horizon[0], bm.horizon[1], bm.horizon[2]);
-    (scene.fog as THREE.FogExp2).color.setRGB(bm.horizon[0], bm.horizon[1], bm.horizon[2]);
+    if (frames % 6 === 0) scene.background = new THREE.Color().setRGB(bm.horizon[0], bm.horizon[1], bm.horizon[2]); // new object: the renderer caches the clear colour
+    if (frames % 6 === 0) scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(bm.horizon[0], bm.horizon[1], bm.horizon[2]), 0.00011); // new object each time so the renderer picks the colour up
     hemi.color.setRGB(bm.horizon[0] * 0.3 + 0.7, bm.horizon[1] * 0.3 + 0.7, bm.horizon[2] * 0.3 + 0.7);
     dir.color.setRGB(bm.light[0], bm.light[1], bm.light[2]);
     (sprayMesh.material as THREE.MeshBasicMaterial).color.setRGB(Math.min(1, bm.ground[0] * 0.5 + 0.55), Math.min(1, bm.ground[1] * 0.5 + 0.55), Math.min(1, bm.ground[2] * 0.5 + 0.55));
+    motes.update(rdt, camera.position, bm.warm, bm.t);
     game.renderHud();
   }
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
