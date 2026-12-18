@@ -4,6 +4,8 @@
   "compatibility_date": "2026-12-01",
   // worker/index.js is a password gate; it serves the built game from ./dist once the visitor is logged in.
   "main": "worker/index.js",
+  "workers_dev": true,
+  "routes": [{ "pattern": "descent.michaelluisdiaz.com", "custom_domain": true }],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

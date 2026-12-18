@@ -2,7 +2,7 @@
 
 Repo: https://github.com/mikeideas/descent (public). Live: https://descent.mikeluisdiaz.workers.dev (Cloudflare, Michael's own account). Never Vercel, never New General's accounts.
 
-Deploy reality (checked 2026-12-18): pushes to `main` do NOT reach Cloudflare. The workers.dev site serves a build older than v0.2, and commits carry no Cloudflare build status. A Vercel project (mikeideas-projects/descent) is connected to the repo and deploys every push, without the password gate. To ship: `npx wrangler login` as mikeluisdiaz@gmail.com, then `npm run deploy`; or connect Workers Builds to this repo in the Cloudflare dashboard (build `npm run build`, deploy `npx wrangler deploy`). Planned address: descent.michaelluisdiaz.com (zone is on Cloudflare; a wildcard record exists, so add it as a Worker custom domain).
+Deploy (2026-12-18): LIVE at https://descent.michaelluisdiaz.com and https://descent.mikeluisdiaz.workers.dev, both behind the password gate. Pushes to `main` do NOT auto-deploy to Cloudflare; deploy by hand from the MacBook Pro, where wrangler is logged in to mikeluisdiaz@gmail.com: `CLOUDFLARE_ACCOUNT_ID=dbcb2f5ead5020c5310e172f7dc34bee npm run deploy` (the login can see two accounts, so pin the ID). A Vercel project (mikeideas-projects/descent) is still connected to the repo and builds every push without the gate; Michael has not decided whether to disconnect it.
 
 ## Paste this into Claude Code
 
