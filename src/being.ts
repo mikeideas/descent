@@ -1,6 +1,14 @@
-// The rider: a human-proportioned character (about 7.5 heads tall) in flowing clothes: a ghillie suit of moss rags with stardust tips and a spectrum scarf. The cloth is simulated (pinned verlet grids pushed by the air the rider moves through),
-// so it hangs when slow, streams back in a dive and snaps when turning. Greybox: Astra replaces the look, keeps update(state).
+// The rider: a rigged, skinned human (Quaternius Universal Animation Library mannequin, CC0) wearing a sniper ghillie suit.
+// The suit is thousands of jute/burlap strand cards skinned to the same skeleton, so they move with every bone; in the shader they
+// stream back with the airflow, sag with gravity and flutter. A share of strand tips hold stardust: lit tips = charge, boosting flares them.
+// Animation clips (CC0) are blended by state: idle / jog / sprint on foot, jump start-loop-land, roll on hard landings,
+// a crouched stance on the board, and the arms-out T pose turned prone for the wingsuit glide.
+// The spectrum scarf is still verlet cloth, pinned at the neck.
 import * as THREE from 'three/webgpu';
+import { attribute, uniform, uv, positionLocal, time, sin, vec3, float, smoothstep, step, fract, vertexColor, pow } from 'three/tsl';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import riderUrl from './assets/rider.glb?url';
 
 export interface BeingState {
   x: number; y: number; z: number;
@@ -11,10 +19,11 @@ export interface BeingState {
   dust?: number; boost?: boolean; // ghillie stardust charge 0..1 and whether it is being spent
 }
 
-const GRAV = -13;      // units/s² (the figure is 4.6 units tall, about 1.8 m)
-const DRAG = 2.3;      // how hard the air drags cloth along
+export const FIGURE_H = 4.6;   // world units, about 1.8 m
+const HIP_H = 2.45;            // hips above the soles when standing (matches foot.ts FOOT)
+const GRAV = -13, DRAG = 2.3;
 
-/** A grid of particles pinned along its top row to points on the body. Optionally a closed ring (skirt). */
+/** A grid of particles pinned along its top row to points on the body. */
 class Cloth {
   readonly cols: number; readonly rows: number;
   private pts: THREE.Vector3[]; private prev: THREE.Vector3[];
@@ -23,13 +32,13 @@ class Cloth {
   private rest: Array<[number, number, number]> = [];
   private p = new THREE.Vector3(); private v = new THREE.Vector3(); private a = new THREE.Vector3();
   private started = false;
+  readonly mesh: THREE.Mesh;
 
   constructor(
     scene: THREE.Scene, mat: THREE.Material, cols: number, rows: number,
-    private segW: number, private segL: number, private wrap: boolean,
+    private segW: number, private segL: number,
     private anchors: THREE.Vector3[],
     private limit: (v: THREE.Vector3) => void,
-    colorOf: (r: number, c: number) => [number, number, number],
     private iters = 6, private turb = 1,
   ) {
     this.cols = cols; this.rows = rows;
@@ -37,34 +46,26 @@ class Cloth {
     this.pts = Array.from({ length: n }, () => new THREE.Vector3());
     this.prev = Array.from({ length: n }, () => new THREE.Vector3());
     this.pos = new Float32Array(n * 3);
-    const col = new Float32Array(n * 3);
-    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) col.set(colorOf(r, c), (r * cols + c) * 3);
     const idx: number[] = [];
-    const cu = wrap ? cols : cols - 1;
-    for (let r = 0; r < rows - 1; r++) for (let c = 0; c < cu; c++) {
-      const c2 = (c + 1) % cols, a = r * cols + c, b = r * cols + c2, d = (r + 1) * cols + c, e = (r + 1) * cols + c2;
+    for (let r = 0; r < rows - 1; r++) for (let c = 0; c < cols - 1; c++) {
+      const a = r * cols + c, b = a + 1, d = a + cols, e = d + 1;
       idx.push(a, d, b, b, d, e);
     }
     this.geo.setIndex(idx);
     this.geo.setAttribute('position', new THREE.BufferAttribute(this.pos, 3));
     this.geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-    this.geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const mesh = new THREE.Mesh(this.geo, mat); mesh.frustumCulled = false; scene.add(mesh);
-    // constraints: structural (along and across), plus shear diagonals for body.
+    this.mesh = new THREE.Mesh(this.geo, mat); this.mesh.frustumCulled = false; scene.add(this.mesh);
     const diag = Math.hypot(segW, segL);
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-      const i = r * cols + c, c2 = (c + 1) % cols;
-      if (c < cols - 1 || wrap) if (r > 0) this.rest.push([i, r * cols + c2, segW]);
+      const i = r * cols + c;
+      if (c < cols - 1 && r > 0) this.rest.push([i, i + 1, segW]);
       if (r < rows - 1) {
-        this.rest.push([i, (r + 1) * cols + c, segL]);
-        if (c < cols - 1 || wrap) { this.rest.push([i, (r + 1) * cols + c2, diag]); this.rest.push([r * cols + c2, (r + 1) * cols + c, diag]); }
+        this.rest.push([i, i + cols, segL]);
+        if (c < cols - 1) { this.rest.push([i, i + cols + 1, diag]); this.rest.push([i + 1, i + cols, diag]); }
       }
-      if (r > 0 && (c < cols - 2 || wrap)) { const c3 = (c + 2) % cols; this.rest.push([i, r * cols + c3, wrap ? 2 * this.segW * Math.cos(Math.PI / cols) : 2 * segW]); }
     }
   }
-
   private pin(M: THREE.Matrix4) { for (let c = 0; c < this.cols; c++) this.pts[c].copy(this.anchors[c]).applyMatrix4(M); }
-
   step(dt: number, M: THREE.Matrix4, invM: THREE.Matrix4, air: THREE.Vector3, t: number) {
     if (!this.started) {
       for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) {
@@ -76,10 +77,10 @@ class Cloth {
     const n = this.pts.length;
     for (let i = this.cols; i < n; i++) {
       const pt = this.pts[i], pv = this.prev[i], r = Math.floor(i / this.cols), c = i % this.cols;
-      this.v.copy(pt).sub(pv);                                // displacement this step
-      this.a.copy(air).addScaledVector(this.v, -1 / dt).multiplyScalar(DRAG); // drag toward the moving air
+      this.v.copy(pt).sub(pv);
+      this.a.copy(air).addScaledVector(this.v, -1 / dt).multiplyScalar(DRAG);
       this.a.y += GRAV;
-      const g = this.turb * Math.min(1, r * 0.15);            // flutter grows toward the free edge
+      const g = this.turb * Math.min(1, r * 0.15);
       this.a.x += Math.sin(t * 5.1 + c * 1.3 + r * 0.8) * 6 * g;
       this.a.z += Math.cos(t * 4.3 + c * 0.9 + r * 1.1) * 6 * g;
       this.p.copy(pt).addScaledVector(this.v, 0.985).addScaledVector(this.a, dt * dt);
@@ -91,19 +92,16 @@ class Cloth {
         const a = this.pts[i], b = this.pts[j];
         this.v.copy(b).sub(a);
         const d = this.v.length(); if (d < 1e-6) continue;
-        const diff = (d - L) / d * 0.5;
-        const ai = i < this.cols, bj = j < this.cols;
+        const diff = (d - L) / d * 0.5, ai = i < this.cols, bj = j < this.cols;
         if (ai && bj) continue;
         if (ai) b.addScaledVector(this.v, -diff * 2);
         else if (bj) a.addScaledVector(this.v, diff * 2);
         else { a.addScaledVector(this.v, diff); b.addScaledVector(this.v, -diff); }
       }
-      // keep cloth out of the body (limit works in body space)
       for (let i = this.cols; i < n; i++) { this.p.copy(this.pts[i]).applyMatrix4(invM); this.limit(this.p); this.pts[i].copy(this.p).applyMatrix4(M); }
     }
     this.pin(M);
   }
-
   upload() {
     for (let i = 0; i < this.pts.length; i++) { const p = this.pts[i]; this.pos[i * 3] = p.x; this.pos[i * 3 + 1] = p.y; this.pos[i * 3 + 2] = p.z; }
     (this.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
@@ -111,161 +109,294 @@ class Cloth {
   }
 }
 
-export function createBeing(scene: THREE.Scene) {
+const PALETTE = [0x5e6a2c, 0x6e5a3a, 0x9c8a62, 0x48502a, 0x7d7d44, 0x52402c, 0xb09f70].map((h) => new THREE.Color(h));
+
+/** Build the ghillie: strand cards scattered over the mannequin's skin in its bind pose, skinned to the same bones. */
+function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, mat: THREE.Material): THREE.SkinnedMesh {
+  // Gather every triangle in world space (bind pose) with its area, normal and the skin data of its corners.
+  type Tri = { a: number; b: number; c: number; m: number };
+  const tris: Tri[] = [], cum: number[] = [];
+  const W: { pos: THREE.Vector3[]; nor: THREE.Vector3[]; si: THREE.BufferAttribute; sw: THREE.BufferAttribute }[] = [];
+  let area = 0;
+  const pa = new THREE.Vector3(), pb = new THREE.Vector3(), pc = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  src.forEach((m, mi) => {
+    m.updateWorldMatrix(true, false);
+    const g = m.geometry, P = g.attributes.position, N = g.attributes.normal, nm = new THREE.Matrix3().getNormalMatrix(m.matrixWorld);
+    const pos = Array.from({ length: P.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld));
+    const nor = Array.from({ length: P.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(N, i).applyMatrix3(nm).normalize());
+    W.push({ pos, nor, si: g.attributes.skinIndex as THREE.BufferAttribute, sw: g.attributes.skinWeight as THREE.BufferAttribute });
+    const idx = g.index!;
+    for (let i = 0; i < idx.count; i += 3) {
+      const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
+      e1.subVectors(pos[b], pos[a]); e2.subVectors(pos[c], pos[a]);
+      area += e1.cross(e2).length() * 0.5; tris.push({ a, b, c, m: mi }); cum.push(area);
+    }
+  });
+  let minY = Infinity; for (const w of W) for (const p of w.pos) minY = Math.min(minY, p.y);
+
+  const ROWS = 4, VPS = ROWS * 4;                       // two crossed cards, ROWS rows of 2 vertices each
+  const n = count, V = n * VPS;
+  const pos = new Float32Array(V * 3), nor = new Float32Array(V * 3), uvs = new Float32Array(V * 2), col = new Float32Array(V * 3);
+  const sIdx = new Uint16Array(V * 4), sWt = new Float32Array(V * 4), strand = new Float32Array(V * 3); // length, tip threshold, phase
+  const index: number[] = [];
+  let sd = 21; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
+  const down = new THREE.Vector3(0, -1, 0), p = new THREE.Vector3(), nn = new THREE.Vector3(), d = new THREE.Vector3(), sa = new THREE.Vector3(), sb = new THREE.Vector3(), c3 = new THREE.Vector3();
+  const cc = new THREE.Color();
+  let s = 0, guard = 0;
+  while (s < n && guard++ < n * 6) {
+    // area-weighted triangle pick
+    const k = r() * area; let lo = 0, hi = cum.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < k) lo = mid + 1; else hi = mid; }
+    const T = tris[lo], w = W[T.m];
+    let u = r(), v = r(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+    pa.copy(w.pos[T.a]); pb.copy(w.pos[T.b]); pc.copy(w.pos[T.c]);
+    p.copy(pa).multiplyScalar(1 - u - v).addScaledVector(pb, u).addScaledVector(pc, v);
+    nn.copy(w.nor[T.a]).multiplyScalar(1 - u - v).addScaledVector(w.nor[T.b], u).addScaledVector(w.nor[T.c], v).normalize();
+    const hy = (p.y - minY) / height;                     // 0 soles, 1 crown
+    if (hy < 0.04) continue;                              // no strands under the boots
+    const head = hy > 0.84, upper = hy > 0.55;
+    if (!head && !upper && r() < 0.35) continue;          // denser on hood, shoulders and back, as on a real suit
+    const corner = 1 - u - v > Math.max(u, v) ? T.a : u > v ? T.b : T.c;
+    const L = height * (head ? 0.07 + 0.06 * r() : upper ? 0.05 + 0.06 * r() : 0.035 + 0.05 * r());
+    const wd = height * (0.012 + 0.01 * r());
+    d.copy(nn).multiplyScalar(head ? 0.35 : 0.55).addScaledVector(down, head ? 0.9 : 0.6).normalize();
+    sa.crossVectors(d, nn); if (sa.lengthSq() < 1e-6) sa.set(1, 0, 0); sa.normalize();
+    sb.crossVectors(d, sa).normalize();
+    cc.copy(PALETTE[Math.floor(r() * PALETTE.length)]).multiplyScalar(0.75 + 0.5 * r());
+    const isTip = r() < 0.12 ? r() : 2, phase = r() * 6.28;
+    const base = s * VPS;
+    for (let card = 0; card < 2; card++) {
+      const side = card ? sb : sa;
+      for (let row = 0; row < ROWS; row++) {
+        const t = row / (ROWS - 1);
+        c3.copy(p).addScaledVector(nn, -height * 0.004).addScaledVector(d, L * t).addScaledVector(down, L * 0.25 * t * t);
+        const hw = wd * (1 - 0.55 * t);
+        for (let e = 0; e < 2; e++) {
+          const vi = base + card * ROWS * 2 + row * 2 + e;
+          pos.set([c3.x + side.x * hw * (e ? 1 : -1), c3.y + side.y * hw * (e ? 1 : -1), c3.z + side.z * hw * (e ? 1 : -1)], vi * 3);
+          nor.set([nn.x, nn.y, nn.z], vi * 3);
+          uvs.set([e, t], vi * 2);
+          const ao = 0.45 + 0.55 * t;
+          col.set([cc.r * ao, cc.g * ao, cc.b * ao], vi * 3);
+          for (let j = 0; j < 4; j++) { sIdx[vi * 4 + j] = w.si.getComponent(corner, j); sWt[vi * 4 + j] = w.sw.getComponent(corner, j); }
+          strand.set([L, isTip, phase], vi * 3);
+        }
+      }
+      for (let row = 0; row < ROWS - 1; row++) {
+        const a = base + card * ROWS * 2 + row * 2;
+        index.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    s++;
+  }
+  // Back to the source mesh's local space (all source primitives share one node transform and bind matrix).
+  const ref = src[0], inv = new THREE.Matrix4().copy(ref.matrixWorld).invert(), m3 = new THREE.Matrix3().setFromMatrix4(ref.matrixWorld).transpose();
+  for (let i = 0; i < s * VPS; i++) {
+    p.fromArray(pos, i * 3).applyMatrix4(inv).toArray(pos, i * 3);
+    nn.fromArray(nor, i * 3).applyMatrix3(m3).normalize().toArray(nor, i * 3);
+  }
+  const g = new THREE.BufferGeometry();
+  const cut = s * VPS;
+  g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, cut * 3), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor.subarray(0, cut * 3), 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs.subarray(0, cut * 2), 2));
+  g.setAttribute('color', new THREE.BufferAttribute(col.subarray(0, cut * 3), 3));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx.subarray(0, cut * 4), 4));
+  g.setAttribute('skinWeight', new THREE.BufferAttribute(sWt.subarray(0, cut * 4), 4));
+  g.setAttribute('aStrand', new THREE.BufferAttribute(strand.subarray(0, cut * 3), 3)); // packed: WebGPU allows 8 vertex buffers
+  g.setIndex(index);
+  const mesh = new THREE.SkinnedMesh(g, mat);
+  mesh.position.copy(ref.position); mesh.quaternion.copy(ref.quaternion); mesh.scale.copy(ref.scale);
+  mesh.bind(ref.skeleton, ref.bindMatrix);
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadows?: boolean } = {}) {
   const root = new THREE.Group();
   root.rotation.order = 'YXZ';
-  const body = new THREE.Group();     // pitched from standing to prone
+  const body = new THREE.Group();     // pivots at the hips: pitched from standing to prone
   root.add(body);
   scene.add(root);
 
-  const lit = (color: number, rough = 0.85) => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: 0 });
-  const skin = lit(0xc98f6b, 0.7), tunic = lit(0x4a5530, 0.95), trouser = lit(0x3a4426, 0.95), boot = lit(0x2a2220), belt = lit(0x5a3a1c), hood = lit(0x3b4a28, 1);
-  const clothMat = (): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
-  const scarfMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, emissive: 0xffffff, emissiveIntensity: 0.25 });
+  // Uniforms that drive the suit in the shader (vectors are in the strand mesh's local space, per world unit).
+  const uAir = uniform(new THREE.Vector3()), uSide = uniform(new THREE.Vector3()), uGrav = uniform(new THREE.Vector3());
+  const uDust = uniform(1), uBoost = uniform(0), uTipCol = uniform(new THREE.Color(1, 0.78, 0.45));
 
-  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D, x = 0, y = 0, z = 0) => {
-    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); parent.add(m); return m;
-  };
-  // Ghillie-suited rider, hips at origin, +y up, facing -z. Height 4.6: feet -2.4, knees -1.25, shoulders +1.38, head top +2.26.
-  // Limbs are two-segment (thigh+shin, upper arm+forearm) on pivots so running, tucking and gliding read like a real body.
-  const torso = add(new THREE.CapsuleGeometry(0.3, 0.8, 4, 12), tunic, body, 0, 0.7, 0); torso.scale.set(1.3, 1, 0.85);
-  add(new THREE.CylinderGeometry(0.11, 0.13, 0.3, 10), skin, body, 0, 1.5, 0);                       // neck
-  const head = add(new THREE.SphereGeometry(0.29, 16, 12), skin, body, 0, 1.96, 0); head.scale.set(0.9, 1.12, 1);
-  const cap = add(new THREE.SphereGeometry(0.34, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.68), hood, body, 0, 2.0, 0.05); cap.scale.set(0.95, 1.12, 1.1); // hood
-  const beltM = add(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 16), belt, body, 0, 0.1, 0); beltM.scale.set(1.0, 1, 0.72);
-  const mkLeg = (sx: number) => {
-    const hip = new THREE.Group(); hip.position.set(sx, -0.1, 0); body.add(hip);
-    add(new THREE.CapsuleGeometry(0.17, 0.85, 4, 10), trouser, hip, 0, -0.62, 0);                       // thigh
-    const knee = new THREE.Group(); knee.position.y = -1.2; hip.add(knee);
-    add(new THREE.CapsuleGeometry(0.14, 0.8, 4, 10), trouser, knee, 0, -0.58, 0);                       // shin
-    add(new THREE.CapsuleGeometry(0.17, 0.3, 4, 10), boot, knee, 0, -1.2, -0.06);                       // boot
-    return { hip, knee };
-  };
-  const legL = mkLeg(-0.22), legR = mkLeg(0.22);
-  const mkArm = (sx: number) => {
-    const sh = new THREE.Group(); sh.position.set(sx * 0.52, 1.3, 0); body.add(sh);
-    add(new THREE.CapsuleGeometry(0.1, 0.62, 4, 8), tunic, sh, 0, -0.42, 0);                            // upper arm
-    const elbow = new THREE.Group(); elbow.position.y = -0.84; sh.add(elbow);
-    add(new THREE.CapsuleGeometry(0.085, 0.55, 4, 8), tunic, elbow, 0, -0.38, 0);                       // forearm
-    add(new THREE.SphereGeometry(0.12, 10, 8), skin, elbow, 0, -0.78, 0);                               // hand
-    return { sh, elbow };
-  };
-  const armL = mkArm(-1), armR = mkArm(1);
-  // neck wrap for the scarf
-  const wrap = add(new THREE.TorusGeometry(0.18, 0.08, 8, 16), scarfMat, body, 0, 1.46, 0); wrap.rotation.x = Math.PI / 2;
-  const wrapCol = new Float32Array(wrap.geometry.attributes.position.count * 3).fill(1);
-  wrap.geometry.setAttribute('color', new THREE.BufferAttribute(wrapCol, 3));
+    const strandMat = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 1, metalness: 0 });
+  {
+    const t = uv().y, sa = attribute('aStrand', 'vec3'), L = sa.x, tipA = sa.y, phA = sa.z;
+    const bend = pow(t, float(1.6)).mul(L);
+    const flutter = sin(time.mul(float(7).add(phA)).add(phA.mul(3))).mul(0.25).add(sin(time.mul(13).add(phA.mul(5))).mul(0.1));
+    strandMat.positionNode = positionLocal
+      .add(uAir.mul(bend))
+      .add(uSide.mul(bend.mul(flutter)))
+      .add(uGrav.mul(t.mul(t).mul(L).mul(0.35)));
+    // Three frayed fibres per card: a procedural mask across the card, ragged ends that stop at different lengths.
+    const across = sin(uv().x.mul(9.42).add(phA)).abs();
+    const fibre = smoothstep(0.25, 0.7, across);
+    const ragged = step(t, float(1).sub(fract(phA.mul(7.31).add(uv().x.mul(2.3).floor().mul(0.37))).mul(0.35)));
+    strandMat.colorNode = vertexColor().mul(fibre.mul(0.45).add(0.85));
+    strandMat.opacityNode = fibre.mul(ragged);
+    strandMat.alphaTest = 0.5;
+    const lit = step(tipA, uDust).mul(smoothstep(0.8, 1.0, t));
+    // jute is translucent: a little light always comes through the strands, so the suit never goes pitch black on its shadow side
+    strandMat.emissiveNode = vertexColor().rgb.mul(0.22).add(vec3(uTipCol).mul(lit).mul(float(0.55).add(uBoost.mul(sin(time.mul(30).add(phA.mul(9))).mul(0.8).add(1.4)))));
+  }
+  // The suit's base layer: burlap-dyed netting over the body (vertex-painted mottling, no UVs needed).
+  const suitMat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
+  suitMat.colorNode = vertexColor();
 
-  // Ghillie suit: tapered rag tufts hung on every limb. Each tuft tip holds a grain of stardust: full charge lights every tip,
-  // boosting flutters the lit tips out and spends them, an orb refills them.
-  const tuftGeo = new THREE.ConeGeometry(0.075, 0.62, 5); tuftGeo.rotateX(Math.PI); tuftGeo.translate(0, -0.31, 0);
-  const tipGeo = new THREE.SphereGeometry(0.075, 8, 6);
-  const mosses = [0x4a5a30, 0x3b4a28, 0x5d6b3a, 0x2f3a22, 0x6b6a3e].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1 }));
-  const tipMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8 });
-  interface Tuft { g: THREE.Group; tip: THREE.Mesh; rx: number; rz: number; i: number }
-  const tufts: Tuft[] = [];
-  const tuft = (parent: THREE.Object3D, x: number, y: number, z: number, rx: number, rz: number, len = 1) => {
-    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.set(rx, 0, rz); g.scale.setScalar(len); parent.add(g);
-    g.add(new THREE.Mesh(tuftGeo, mosses[tufts.length % mosses.length]));
-    const tip = new THREE.Mesh(tipGeo, tipMat); tip.position.y = -0.62; g.add(tip);
-    tufts.push({ g, tip, rx, rz, i: tufts.length });
-  };
-  const ring = (parent: THREE.Object3D, n: number, y: number, rx: number, rz: number, len: number, splay: number) => {
-    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + y; tuft(parent, Math.sin(a) * rx, y, Math.cos(a) * rz, Math.cos(a) * splay, -Math.sin(a) * splay, len * (0.85 + 0.3 * ((i * 7) % 5) / 4)); }
-  };
-  ring(body, 9, 1.25, 0.46, 0.3, 1.0, 0.35); ring(body, 8, 0.45, 0.46, 0.32, 1.25, 0.28);                   // shoulders and waist
-  for (const L of [legL, legR]) { ring(L.hip, 4, -0.3, 0.2, 0.2, 1.0, 0.3); ring(L.knee, 3, -0.2, 0.17, 0.17, 0.9, 0.3); }
-  for (const A of [armL, armR]) { ring(A.sh, 3, -0.2, 0.12, 0.12, 0.9, 0.35); ring(A.elbow, 3, -0.15, 0.1, 0.1, 0.8, 0.3); }
-  ring(body, 4, 1.7, 0.3, 0.3, 0.8, 0.4);                                                                 // hood fringe
-  const NT = tufts.length;
+  // Surfboard: only while riding the surface.
+  const boardMat = new THREE.MeshStandardMaterial({ color: 0xe9dfc6, roughness: 0.35, metalness: 0.05 });
+  const boardGeo = new THREE.CapsuleGeometry(0.5, 3.6, 6, 16); boardGeo.rotateX(Math.PI / 2);
+  const board = new THREE.Mesh(boardGeo, boardMat); board.scale.set(1, 0.14, 1); board.position.y = -1.22;
+  board.visible = false; board.castShadow = !!opts.shadows; root.add(board);
 
-  // Surfboard: only while riding the surface. The rider stands side-on to the travel direction.
-  const boardMat = new THREE.MeshStandardMaterial({ color: 0xf1e6cc, roughness: 0.5 });
-  const boardGeo = new THREE.CapsuleGeometry(0.5, 3.6, 4, 12); boardGeo.rotateX(Math.PI / 2);
-  const board = new THREE.Mesh(boardGeo, boardMat); board.scale.set(1, 0.16, 1); board.position.y = -1.22;
-  board.visible = false; root.add(board);
-  let stance = 0, boardK = 0;
-
-  // ---- cloth ----
-  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-  /** Push a body-space point out of an upright ellipse (radii rx, rz) between heights y0 and y1: the cloth cannot sink into the body. */
+  // Spectrum scarf (verlet cloth), pinned at the neck.
+  const scarfMat = new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide, emissive: 0xffffff, emissiveIntensity: 0.25 });
+  const V3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const pushOut = (p: THREE.Vector3, y0: number, y1: number, rx: number, rz: number) => {
     if (p.y < y0 || p.y > y1) return;
     const e = Math.hypot(p.x / rx, p.z / rz);
     if (e < 1) { const k = 1 / (e || 1e-6); p.x *= k; p.z = (e < 1e-6 ? rz : p.z * k); }
   };
-  const scarf = new Cloth(scene, scarfMat, 3, 24, 0.14, 0.32, false,
-    [V(-0.1, 1.5, 0.2), V(0, 1.5, 0.22), V(0.1, 1.5, 0.2)],
-    (p) => pushOut(p, -0.2, 1.7, 0.4, 0.3),
-    () => [1, 1, 1], 8, 2.6);
-  const cloths = [scarf];
+  const scarf = new Cloth(scene, scarfMat, 3, 20, 0.12, 0.3, [V3(-0.09, 1.5, 0.18), V3(0, 1.5, 0.2), V3(0.09, 1.5, 0.18)],
+    (p) => pushOut(p, -0.2, 1.7, 0.42, 0.32), 8, 2.6);
+  scarf.mesh.visible = false;
 
-  const P = { tL: 0, kL: 0, tR: 0, kR: 0, uL: 0, eL: 0, uR: 0, eR: 0, ab: 0.1, lg: 0, hipY: 0 }; let boostK = 0;
-  let prone = 1, started = false, t = 0;
-  const lastPos = new THREE.Vector3(), air = new THREE.Vector3();
-  const M = new THREE.Matrix4(), invM = new THREE.Matrix4();
-  const tint = new THREE.Color();
+  // ---- the character ----
+  let mixer: THREE.AnimationMixer | null = null;
+  const acts: Record<string, THREE.AnimationAction> = {};
+  const wt: Record<string, number> = {};
+  let neck: THREE.Object3D | null = null, ghillie: THREE.SkinnedMesh | null = null;
+  const model = new THREE.Group(); body.add(model);
+  model.rotation.y = Math.PI;                  // glTF characters face +z; the rider faces -z
+
+  const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
+  const ready = loader.loadAsync(riderUrl).then((gltf) => {
+    const scn = gltf.scene;
+    scn.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(scn), h = box.max.y - box.min.y, k = FIGURE_H / h;
+    scn.scale.setScalar(k);
+    scn.position.set(-(box.min.x + box.max.x) / 2 * k, -box.min.y * k - HIP_H, -(box.min.z + box.max.z) / 2 * k);
+    model.add(scn);
+    scn.updateMatrixWorld(true);
+    const skinned: THREE.SkinnedMesh[] = [];
+    scn.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned.push(o as THREE.SkinnedMesh);
+      if (/neck/i.test(o.name)) neck = o;
+    });
+    for (const m of skinned) {
+      const g = m.geometry, P = g.attributes.position, c = new Float32Array(P.count * 3), v = new THREE.Vector3();
+      for (let i = 0; i < P.count; i++) {   // mottled olive/brown/tan dye blotches, painted once in the bind pose
+        v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld);
+        const n1 = Math.sin(v.x * 9.1 + v.y * 4.3) * Math.sin(v.z * 7.7 - v.y * 5.9), n2 = Math.sin(v.y * 21 + v.x * 13) * 0.5;
+        const pick = PALETTE[Math.abs(Math.floor((n1 + n2) * 3)) % 4];
+        c.set([pick.r * 0.7, pick.g * 0.7, pick.b * 0.7], i * 3);
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      m.material = suitMat; m.castShadow = !!opts.shadows; m.frustumCulled = false;
+    }
+    // world-space height of the figure in the scene's units, before it is posed
+    const sbox = new THREE.Box3().setFromObject(scn);
+    ghillie = buildGhillie(skinned, opts.strands ?? 4200, sbox.max.y - sbox.min.y, strandMat);
+    ghillie.castShadow = !!opts.shadows;
+    skinned[0].parent!.add(ghillie);
+    mixer = new THREE.AnimationMixer(scn);
+    for (const clip of gltf.animations) {
+      const a = mixer.clipAction(clip); acts[clip.name] = a; wt[clip.name] = 0;
+      if (/Jump_Start|Jump_Land|Roll/.test(clip.name)) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+      a.enabled = true; a.setEffectiveWeight(0); a.play();
+    }
+    if (acts.A_TPose) acts.A_TPose.timeScale = 0;  // a held pose: the wingsuit spread
+    scarf.mesh.visible = true;
+  }).catch((e) => { console.error('rider failed to load', e); });
+
+  let t = 0, prone = 0, stance = 0, boardK = 0, boostK = 0, airT = 0, wasAir = false, oneShot = '', oneShotT = 0;
+  const lastPos = new THREE.Vector3(), air = new THREE.Vector3(), tmp = new THREE.Vector3(), side = new THREE.Vector3();
+  const M = new THREE.Matrix4(), invM = new THREE.Matrix4(), q = new THREE.Quaternion(), neckW = new THREE.Vector3(), m3 = new THREE.Matrix3();
+  let started = false;
+
+  const fire = (name: string) => { const a = acts[name]; if (!a) return; a.reset(); a.play(); oneShot = name; oneShotT = a.getClip().duration; };
 
   function update(s: BeingState, dt: number, rgb: [number, number, number]) {
     t += dt;
     root.position.set(s.x, s.y, s.z);
-    const k = Math.min(1, 6 * dt), kp = Math.min(1, 16 * dt);
-    const ph = s.phase ?? 0, am = s.stride ?? 0, run = !!s.foot, jumping = !!s.air;
-    const sw = (o: number) => Math.sin(ph + o), cw = (o: number) => Math.cos(ph + o);
-    const idle = Math.sin(t * 1.6) * 0.02;
-    // targets: [thighL, kneeL, thighR, kneeR, upperL, elbowL, upperR, elbowR, abduct arms, spread legs]
-    let tL = 0, kL = 0, tR = 0, kR = 0, uL = 0, eL = 0, uR = 0, eR = 0, ab = 0.12, lg = 0.03, lean = 0, hipY = 0, pr = 0, st = 0, bd = 0, twist = 0;
-    if (run && !jumping) {            // running: contralateral swing, knees fold on the forward swing, elbows bent, torso leans and twists
-      tL = sw(0) * 1.0 * am; tR = sw(Math.PI) * 1.0 * am;
-      kL = -(0.15 + 1.1 * am * Math.max(0, cw(0))); kR = -(0.15 + 1.1 * am * Math.max(0, cw(Math.PI)));
-      uL = -sw(0) * 0.95 * am; uR = -sw(Math.PI) * 0.95 * am;
-      eL = 0.5 + 0.9 * am; eR = 0.5 + 0.9 * am; ab = 0.1 + 0.08 * am; lean = -0.06 - am * 0.3;
-      hipY = -(0.08 + Math.abs(sw(0)) * 0.2) * am; twist = sw(0) * 0.28 * am;
-      if (am < 0.05) { tL = tR = 0; kL = kR = -0.05; eL = eR = 0.25 + idle; }
-    } else if (run && jumping) {      // jump: knees tucked, one arm up, one forward
-      tL = 0.9; kL = -1.3; tR = 0.2; kR = -0.6; uL = 1.5; eL = 0.4; uR = 0.7; eR = 0.7; ab = 0.55; lean = -0.15;
-    } else if (s.grounded) {      // riding: crouched side-on, front knee deep, arms out for balance
-      tL = 0.55; kL = -1.0; tR = 0.2; kR = -0.55; uL = 0.35; eL = 0.5; uR = -0.2; eR = 0.35; ab = 0.75 + Math.abs(s.roll) * 0.3; lean = 0.35; hipY = -0.3; st = 1.25; bd = 1;
-    } else {                      // gliding: prone, arms swept out like wings, legs straight and slightly apart
-      pr = 1; ab = 0.95; lg = 0.2; kL = kR = -0.08; eL = eR = 0.1;
+    const k = Math.min(1, 6 * dt);
+    const run = !!s.foot, jumping = !!s.air, riding = !run && s.grounded, glide = !run && !s.grounded;
+    const inAir = jumping || glide;
+    airT = inAir ? airT + dt : 0;
+    if (run && !jumping && wasAir) fire(s.speed > 21 ? 'Roll' : 'Jump_Land');          // touchdown on foot
+    if (run && jumping && !wasAir) fire('Jump_Start');
+    wasAir = run ? jumping : glide;
+    oneShotT -= dt; if (oneShotT <= 0) oneShot = '';
+
+    // Target weights for every clip.
+    const target: Record<string, number> = {};
+    const sp = s.speed;
+    if (run && !jumping) {
+      const jog = Math.min(1, sp / 15), spr = Math.min(1, Math.max(0, (sp - 15) / 11));
+      target.Idle_Loop = 1 - jog; target.Jog_Fwd_Loop = jog * (1 - spr); target.Sprint_Loop = jog * spr;
+      if (acts.Jog_Fwd_Loop) acts.Jog_Fwd_Loop.timeScale = Math.max(0.7, Math.min(1.8, sp / 11));
+      if (acts.Sprint_Loop) acts.Sprint_Loop.timeScale = Math.max(0.8, Math.min(1.6, sp / 22));
+    } else if (run && jumping) target.Jump_Loop = 1;
+    else if (riding) target.Crouch_Idle_Loop = 1;
+    else target.A_TPose = 1;                                   // gliding: arms and legs spread, turned prone
+    if (oneShot && (run || oneShot === 'Jump_Start')) { for (const n in target) target[n] *= 0.15; target[oneShot] = 1; }
+    const kw = Math.min(1, 10 * dt);
+    for (const n in acts) {
+      wt[n] += ((target[n] ?? 0) - wt[n]) * kw;
+      acts[n].setEffectiveWeight(wt[n]);
     }
-    const lerp = (a: number, b: number, f: number) => a + (b - a) * f;
-    P.tL = lerp(P.tL, tL, kp); P.kL = lerp(P.kL, kL, kp); P.tR = lerp(P.tR, tR, kp); P.kR = lerp(P.kR, kR, kp);
-    P.uL = lerp(P.uL, uL, kp); P.eL = lerp(P.eL, eL, kp); P.uR = lerp(P.uR, uR, kp); P.eR = lerp(P.eR, eR, kp);
-    P.ab = lerp(P.ab, ab, kp); P.lg = lerp(P.lg, lg, kp); P.hipY = lerp(P.hipY, hipY, kp);
+
+    // Body pose: prone in the glide, side-on on the board, a lean into the run.
+    const pr = glide ? 1 : 0, st = riding ? 1.25 : 0, bd = riding ? 1 : 0;
     prone += (pr - prone) * k; stance += (st - stance) * k; boardK += (bd - boardK) * Math.min(1, 12 * dt);
+    const lean = run && !jumping ? -Math.min(0.22, sp * 0.008) : riding ? 0.12 : 0;
     root.rotation.set(run ? 0 : (s.grounded ? s.pitch * 0.5 : s.pitch), s.yaw, run ? 0 : -s.roll);
-    body.rotation.set(-Math.PI / 2 * prone + (run ? lean : s.grounded ? lean : 0), stance + twist, 0);
-    body.position.y = (s.grounded && !run ? 1.1 + hipY * 0.5 : 0) + P.hipY + (run && !jumping ? 0.1 : 0);
-    legL.hip.rotation.set(P.tL, 0, -P.lg); legR.hip.rotation.set(P.tR, 0, P.lg); legL.knee.rotation.x = P.kL; legR.knee.rotation.x = P.kR;
-    armL.sh.rotation.set(P.uL, 0, P.ab); armR.sh.rotation.set(P.uR, 0, -P.ab); armL.elbow.rotation.x = P.eL; armR.elbow.rotation.x = P.eR;
-    board.visible = boardK > 0.05; board.scale.set(boardK, 0.16, boardK);
-    // ghillie stardust: lit tips = charge; boosting flutters the lit tips outward
-    const dust = Math.max(0, Math.min(1, s.dust ?? 1)), lit = Math.round(dust * NT), boost = s.boost ? 1 : 0;
-    boostK += (boost - boostK) * Math.min(1, 10 * dt);
-    for (const f of tufts) {
-      const on = f.i < lit; f.tip.visible = on;
-      const fl = on ? boostK * (0.35 + 0.35 * Math.sin(t * 26 + f.i * 1.7)) : 0;
-      f.g.rotation.x = f.rx + fl * Math.sign(f.rx || 1) * 1.2; f.g.rotation.z = f.rz + fl * Math.sign(f.rz || 1);
-      f.tip.scale.setScalar(on ? 1 + boostK * 0.6 * Math.sin(t * 30 + f.i) : 1);
-    }
+    body.rotation.set(-Math.PI / 2 * prone + lean, stance, riding ? s.roll * 0.35 : 0);
+    // Standing, the hips sit HIP_H above the soles; on the board the soles sit on the deck (RIDE_HEIGHT below the body origin).
+    body.position.y = riding ? HIP_H - 1.08 : 0;
+    board.visible = boardK > 0.05; board.scale.set(boardK, 0.14, boardK);
 
-    // The scarf carries the spectrum colour; everything else is cloth.
-    tint.setRGB(rgb[0], rgb[1], rgb[2]);
-    scarfMat.emissive.copy(tint);
-    scarfMat.color.copy(tint);
+    if (mixer) mixer.update(dt);
 
+    // Stardust: lit tips = charge; boosting makes them blaze and flutter.
+    uDust.value = Math.max(0, Math.min(1, s.dust ?? 1));
+    boostK += ((s.boost ? 1 : 0) - boostK) * Math.min(1, 10 * dt);
+    uBoost.value = boostK;
+
+    // Air the suit feels: opposite to the rider's motion, plus a slow gust. Expressed in the strand mesh's local space.
     root.updateMatrixWorld(true);
     if (!started) lastPos.copy(root.position);
-    const sdt = Math.min(dt, 1 / 30);
-    air.copy(lastPos).sub(root.position).multiplyScalar(1 / Math.max(dt, 1e-4)); // the air moves opposite to the rider
-    if (air.length() > 400) air.setLength(400);
+    air.copy(lastPos).sub(root.position).multiplyScalar(1 / Math.max(dt, 1e-4));
     lastPos.copy(root.position);
-    M.copy(body.matrixWorld); invM.copy(M).invert();
-    for (let sub = 0; sub < 2; sub++) for (const c of cloths) c.step(sdt / 2, M, invM, air, t);
-    for (const c of cloths) c.upload();
+    if (air.length() > 400) air.setLength(400);
+    if (ghillie) {
+      const sp01 = Math.min(1, air.length() / 60);
+      tmp.copy(air).normalize().multiplyScalar(0.25 + 0.95 * sp01).add(side.set(Math.sin(t * 0.7) * 0.12, 0, Math.cos(t * 0.5) * 0.12));
+      m3.setFromMatrix4(ghillie.matrixWorld).invert();
+      uAir.value.copy(tmp).applyMatrix3(m3);
+      side.set(-air.z, 0, air.x); if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+      side.normalize().multiplyScalar(0.15 + 0.5 * sp01).add(tmp.set(0, 0.08, 0));
+      uSide.value.copy(side).applyMatrix3(m3);
+      uGrav.value.set(0, -1, 0).applyMatrix3(m3);
+    }
+
+    // Scarf: the spectrum colour, pinned at the neck bone.
+    scarfMat.color.setRGB(rgb[0], rgb[1], rgb[2]); scarfMat.emissive.setRGB(rgb[0], rgb[1], rgb[2]);
+    if (neck) {
+      (neck as THREE.Object3D).getWorldPosition(neckW);
+      body.getWorldQuaternion(q);
+      M.compose(neckW, q, tmp.set(1, 1, 1)).multiply(invM.makeTranslation(0, -1.5, 0));
+      invM.copy(M).invert();
+      const sdt = Math.min(dt, 1 / 30);
+      for (let sub = 0; sub < 2; sub++) scarf.step(sdt / 2, M, invM, air, t);
+      scarf.upload();
+    }
     started = true;
   }
 
-  return { root, update };
+  return { root, update, ready };
 }

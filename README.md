@@ -30,6 +30,10 @@ npm run build
 3. Large assets go in R2 once its free allowance and sign-up requirements are confirmed in the dashboard.
 4. Limits: 20,000 files per version and 25 MiB per file on the free plan.
 
+## Assets
+
+All third-party files are CC0 and listed in `src/assets/CREDITS.md`. Never commit paid packs or files whose licence bars redistribution (this repo is public).
+
 ## Rules
 
 - Original assets only. Journey, Evangelion, Shadow of the Colossus, Steep, STORROR Parkour Pro and the paintings are references, never sources of assets.

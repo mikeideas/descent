@@ -18,13 +18,19 @@ import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './car
 import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
 import { createGame, createOrbs } from './game';
 import { createMotes } from './motes';
+import { terrainMaterial, rockMaterial, groundColour, createGroundTiles, boulderGeometry, spireGeometry, coniferGeometry, coniferMaterial } from './ground';
+import { uniform } from 'three/tsl';
 import { stepFoot, newFoot, FOOT, JOG, SPRINT } from './foot';
 import { heightAt, baseHeightAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
 
-let tier: Tier = pickTier();
+let tier: Tier = (/tier=(low|medium|high)/.exec(location.hash)?.[1] as Tier | undefined) ?? pickTier(); // #tier=low forces a tier (testing)
 const renderer = new THREE.WebGPURenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, TIERS[tier].pixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const SKY = 0xe58a5c;
@@ -33,9 +39,13 @@ scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.FogExp2(SKY, 0.00011); // depth layers: far ranges fade to haze
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 1, 60000);
 
-// Terrain: one big displaced grid with vertex colours (snow, rock, forest, valley floor).
+// Terrain: a coarse displaced grid out to the far ranges, plus streamed fine tiles around the rider (src/ground.ts).
+// Both share one PBR material: biome colour from vertex colours, photo-scanned ground and cliff detail, normal detail.
+const camU = uniform(new THREE.Vector3());
+const tiles = createGroundTiles(scene, terrainMaterial({ vertexColors: true, lite: tier === 'low' }),
+  { tile: 240, seg: tier === 'low' ? 32 : 48, radius: tier === 'low' ? 2 : 3, shadows: true });
 {
-  const W = 9000, L = 22000, nx = tier === 'low' ? 200 : 280, nz = tier === 'low' ? 380 : 480; // fine enough to read the banked channel
+  const W = 9000, L = 22000, nx = tier === 'low' ? 200 : 280, nz = tier === 'low' ? 380 : 480;
   const g = new THREE.PlaneGeometry(W, L, nx, nz);
   g.rotateX(-Math.PI / 2);
   const pos = g.attributes.position as THREE.BufferAttribute;
@@ -44,36 +54,20 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
     const x = pos.getX(i), z = pos.getZ(i) - 8500; // grid spans z +2500 to -19500
     const h = baseHeightAt(x, z);
     pos.setXYZ(i, x, h, z);
-    // Colour: base by height, then slope (steep faces go to dark rock), grain, and cool shadow tint on snow, so no stretch reads as flat white.
-    const bm = biomeAt(progressAt(z)), c = bm.ground;
     const sl = Math.hypot(baseHeightAt(x + 45, z) - baseHeightAt(x - 45, z), baseHeightAt(x, z + 45) - baseHeightAt(x, z - 45)) / 90;
-    const gn = grain(x, z), g2 = grain(x * 3.1 + 900, z * 3.1 - 400);
-    const rockT = Math.min(1, Math.max(0, (sl - 0.75) / 0.7));
-    const snowy = Math.min(1, Math.max(0, (h - 5600) / 900));
-    const lum = (0.82 + 0.3 * gn + 0.12 * (g2 - 0.5)) * (1 + bm.strata * Math.sin(h * 0.33 + gn * 4));
-    let r = c[0] * lum, gg = c[1] * lum, b = c[2] * lum;
-    r += (bm.rock[0] - r) * rockT * 0.8; gg += (bm.rock[1] - gg) * rockT * 0.8; b += (bm.rock[2] - b) * rockT * 0.8; // biome rock where steep
-    const shade = Math.min(1, Math.max(0, (sl - 0.2) / 0.8)) * snowy * (1 - rockT) * 0;
-    r += (0.55 - r) * shade * 0.5; gg += (0.62 - gg) * shade * 0.5; b += (0.82 - b) * shade * 0.5; // blue shadow on steepening snow
-    { const crack = Math.pow(Math.max(0, g2 - 0.62) * 2.6, 2) * Math.max(0, 1 - bm.t * 5); r += crack * 1.4; gg += crack * 0.45; b += crack * 0.1; } // ember cracks glowing in the dark rock
-    col[i * 3] = r; col[i * 3 + 1] = gg; col[i * 3 + 2] = b;
+    groundColour(x, z, h, sl, col, i * 3);
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.computeVertexNormals();
-    // Fine ground detail comes from the material, not the mesh: wind-sculpted ripples (~5 m) and soft drifts (~30 m) so snow never reads as one flat tone.
-  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 1 });
-  const wp = positionWorld.xz;
-  const drift = mx_noise_float(wp.mul(0.032)), ripple = mx_noise_float(wp.mul(0.21)), fine = mx_noise_float(wp.mul(0.9));
-  mat.colorNode = vertexColor().mul(drift.mul(0.14).add(ripple.mul(0.08)).add(fine.mul(0.04)).add(0.93));
-  scene.add(new THREE.Mesh(g, mat));
+  const far = new THREE.Mesh(g, terrainMaterial({ vertexColors: true, lite: tier === 'low', farDrop: { cam: camU, r: tiles.reach * 0.92 } }));
+  far.frustumCulled = false; // the vertex shader moves it
+  scene.add(far);
 }
 
 // Trees: instanced cones, density, size and colour set by the region (pines, dry scrub, red-rock shrubs, blossom trees).
 {
   const count = tier === 'low' ? 3500 : 7000;
-  const geo = new THREE.ConeGeometry(14, 90, 5);
-  geo.translate(0, 45, 0);
-  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 }), count);
+  const mesh = new THREE.InstancedMesh(coniferGeometry(), coniferMaterial(), count);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), cc = new THREE.Color();
   let n = 0, seed = 1;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -81,9 +75,11 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
     const z = -300 - rnd() * 14000, x = pathX(z) + (rnd() - 0.5) * 5200;
     const h = heightAt(x, z), bm = biomeAt(progressAt(z));
     if (h < 40 || h > 6600) continue;
+    if (Math.abs(x - pathX(z)) < 70) continue;          // the riding line stays open: no trunks to clip through
     if (rnd() > bm.trees) continue;
     const k = (0.7 + rnd() * 1.8) * bm.treeScale;
-    p.set(x, h, z); s.set(k, k * (0.8 + rnd() * 1.2), k);
+    p.set(x, h - 1, z); s.set(k, k * (0.8 + rnd() * 1.2), k);
+    q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, rnd() * 6.28);
     m.compose(p, q, s);
     mesh.setMatrixAt(n, m);
     const v = 0.8 + rnd() * 0.45; cc.setRGB(bm.tree[0] * v, bm.tree[1] * v, bm.tree[2] * v); mesh.setColorAt(n, cc); n++;
@@ -101,10 +97,11 @@ function addObstacle(o: number[]) {
 }
 // Boulders and rock spires: near-field markers so speed and slope can be read against something, all the way down.
 {
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true }), rcol = new THREE.Color();
+  const rockMat = rockMaterial(), rcol = new THREE.Color();
   const tint = (mesh: THREE.InstancedMesh, i: number, z: number) => { const bm = biomeAt(progressAt(z)), v = 0.85 + Math.random() * 0.4; rcol.setRGB(Math.min(1, bm.rock[0] * 1.5 * v + 0.12), Math.min(1, bm.rock[1] * 1.5 * v + 0.12), Math.min(1, bm.rock[2] * 1.5 * v + 0.12)); mesh.setColorAt(i, rcol); };
-  const boulder = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), rockMat, tier === 'low' ? 1800 : 3500);
-  const spire = new THREE.InstancedMesh(new THREE.ConeGeometry(1, 5, 5), rockMat, tier === 'low' ? 250 : 500);
+  const boulder = new THREE.InstancedMesh(boulderGeometry(tier === 'high' ? 3 : tier === 'medium' ? 2 : 1), rockMat, tier === 'low' ? 1400 : 3500);
+  const spire = new THREE.InstancedMesh(spireGeometry(tier === 'low' ? 1 : 2), rockMat, tier === 'low' ? 250 : 500);
+  boulder.receiveShadow = spire.receiveShadow = true; boulder.castShadow = spire.castShadow = tier === 'high';
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
   let nb = 0, ns = 0, seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -122,7 +119,7 @@ function addObstacle(o: number[]) {
       addObstacle([x, h + k * 0.3, z, k * 0.95, 0, 0]);
     } else if (ns < spire.count) {
       const k = 6 + rnd() * rnd() * 45;
-      q.identity(); p.set(x, h + k * 1.2, z); sc.set(k * 0.35, k, k * 0.35);
+      q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, ns * 2.399); p.set(x, h - 1.3 * k, z); sc.set(k * 0.35, k, k * 0.35); // base sunk into the slope, top at h + 3.7k (collision)
       m.compose(p, q, sc); tint(spire, ns, z); spire.setMatrixAt(ns++, m);
       addObstacle([x, h, z, k * 0.33, 1, h + k * 3.7]);
     }
@@ -130,14 +127,19 @@ function addObstacle(o: number[]) {
   boulder.count = nb; spire.count = ns;
   scene.add(boulder, spire);
 }
-const hemi = new THREE.HemisphereLight(0xdfe9f0, 0x3b3a2c, 0.85);
+const hemi = new THREE.HemisphereLight(0xdfe9f0, 0x4a4030, 1.1);
 scene.add(hemi);
-const dir = new THREE.DirectionalLight(0xfff0d8, 1.35);
-dir.position.set(-0.3, 0.6, -1).multiplyScalar(1000); // light comes from the valley side
-scene.add(dir);
+// Sun light from the valley side. Its shadow box follows the rider (soft PCF shadows: rider, suit, board, near rocks).
+const SUN_DIR = new THREE.Vector3(-0.3, 0.6, -1).normalize();
+const dir = new THREE.DirectionalLight(0xfff0d8, 2.4);
+dir.castShadow = true;
+dir.shadow.mapSize.setScalar(tier === 'low' ? 1024 : 2048);
+{ const c = dir.shadow.camera; c.left = c.bottom = -36; c.right = c.top = 36; c.near = 1; c.far = 900; }
+dir.shadow.bias = -0.0004; dir.shadow.normalBias = 0.6; dir.shadow.radius = 3;
+scene.add(dir, dir.target);
 
 const spectrum = new Spectrum();
-const being = createBeing(scene);
+const being = createBeing(scene, { strands: tier === 'low' ? 2400 : tier === 'medium' ? 4000 : 6000, shadows: true });
 
 // Lake: a bright disc plus a soft additive glow so it always shines, even as a speck.
 const lakeY = 3;
@@ -208,8 +210,8 @@ scene.add(skyDome);
 
 // Cairns: small stacked-stone markers beside the descent line. They give scale and a quiet trail to follow, down the whole range.
 {
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9a948c, roughness: 1, flatShading: true });
-  const geo = new THREE.IcosahedronGeometry(1, 0);
+  const stoneMat = rockMaterial();
+  const geo = boulderGeometry(tier === 'low' ? 1 : 2);
   const N = 150, mesh = new THREE.InstancedMesh(geo, stoneMat, N * 3);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3();
   let sd = 11; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
@@ -658,6 +660,10 @@ function render() {
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
   colossus.update(performance.now() / 1000, flight.x, flight.y, flight.z);
   skyDome.position.copy(camera.position);
+  camU.value.copy(camera.position);
+  tiles.update(flight.x, flight.z, 2);
+  dir.target.position.set(flight.x, flight.y, flight.z);
+  dir.position.copy(dir.target.position).addScaledVector(SUN_DIR, 500);
   updateSpray(rdt);
   updateStreaks(rdt);
   renderer.render(scene, camera);
@@ -679,6 +685,7 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
+tiles.update(flight.x, flight.z, Infinity);
 await renderer.init();
 backend = (renderer.backend as unknown as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 const tick = createLoop(step, render);
