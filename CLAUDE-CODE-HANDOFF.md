@@ -1,6 +1,8 @@
 # Descent: Claude Code handoff
 
-Repo: https://github.com/mikeideas/descent (public). Live: https://descent.mikeluisdiaz.workers.dev (Cloudflare, Michael's own account, auto-deploys on push to `main`). Never Vercel, never New General's accounts.
+Repo: https://github.com/mikeideas/descent (public). Live: https://descent.mikeluisdiaz.workers.dev (Cloudflare, Michael's own account). Never Vercel, never New General's accounts.
+
+Deploy reality (checked 2026-12-18): pushes to `main` do NOT reach Cloudflare. The workers.dev site serves a build older than v0.2, and commits carry no Cloudflare build status. A Vercel project (mikeideas-projects/descent) is connected to the repo and deploys every push, without the password gate. To ship: `npx wrangler login` as mikeluisdiaz@gmail.com, then `npm run deploy`; or connect Workers Builds to this repo in the Cloudflare dashboard (build `npm run build`, deploy `npx wrangler deploy`). Planned address: descent.michaelluisdiaz.com (zone is on Cloudflare; a wildcard record exists, so add it as a Worker custom domain).
 
 ## Paste this into Claude Code
 
