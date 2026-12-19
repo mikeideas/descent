@@ -10,7 +10,7 @@ import { createLoop } from './core/loop';
 import { createInput } from './core/input';
 import { createHud } from './core/hud';
 import { TIERS, pickTier, adapt, type Tier } from './core/quality';
-import { newFlight, stepFlight, speedOf } from './flight';
+import { newFlight, stepFlight, speedOf, MAX_SPEED } from './flight';
 import { sunAt } from './sun';
 import { createBeing } from './being';
 import { createColossus } from './colossus';
@@ -18,6 +18,7 @@ import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './car
 import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
 import { createGame, createOrbs } from './game';
 import { createMotes } from './motes';
+import { makeBoard } from './board';
 import { terrainMaterial, rockMaterial, groundColour, createGroundTiles, boulderGeometry, spireGeometry, coniferGeometry, coniferMaterial } from './ground';
 import { uniform } from 'three/tsl';
 import { stepFoot, newFoot, FOOT, JOG, SPRINT } from './foot';
@@ -99,8 +100,8 @@ function addObstacle(o: number[]) {
 {
   const rockMat = rockMaterial(), rcol = new THREE.Color();
   const tint = (mesh: THREE.InstancedMesh, i: number, z: number) => { const bm = biomeAt(progressAt(z)), v = 0.85 + Math.random() * 0.4; rcol.setRGB(Math.min(1, bm.rock[0] * 1.5 * v + 0.12), Math.min(1, bm.rock[1] * 1.5 * v + 0.12), Math.min(1, bm.rock[2] * 1.5 * v + 0.12)); mesh.setColorAt(i, rcol); };
-  const boulder = new THREE.InstancedMesh(boulderGeometry(tier === 'high' ? 3 : tier === 'medium' ? 2 : 1), rockMat, tier === 'low' ? 1400 : 3500);
-  const spire = new THREE.InstancedMesh(spireGeometry(tier === 'low' ? 1 : 2), rockMat, tier === 'low' ? 250 : 500);
+  const boulder = new THREE.InstancedMesh(boulderGeometry(tier === 'high' ? 3 : tier === 'medium' ? 2 : 1), rockMat, tier === 'low' ? 600 : 1300);
+  const spire = new THREE.InstancedMesh(spireGeometry(tier === 'low' ? 1 : 2), rockMat, tier === 'low' ? 90 : 180);
   boulder.receiveShadow = spire.receiveShadow = true; boulder.castShadow = spire.castShadow = tier === 'high';
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), p = new THREE.Vector3();
   let nb = 0, ns = 0, seed = 7;
@@ -108,7 +109,7 @@ function addObstacle(o: number[]) {
   for (let tries = 0; tries < 40000 && (nb < boulder.count || ns < spire.count); tries++) {
     const z = -400 - rnd() * 13480; // keep the start clear: a boulder on the centre line stopped the rider at spawn
     let off = (rnd() - 0.5) * 2 * (50 + 900 * rnd() * rnd()); // dense in the channel, thinner up the walls
-    if (Math.abs(off) < 40) off = (off < 0 ? -1 : 1) * (40 + rnd() * 25);  // the channel floor itself stays a clear line: the rocks frame it
+    if (Math.abs(off) < 90) off = (off < 0 ? -1 : 1) * (90 + rnd() * 60);  // the channel floor itself stays a clear line: the rocks frame it
     const x = pathX(z) + off;
     const h = heightAt(x, z);
     if (rnd() < 0.8 && nb < boulder.count) {
@@ -212,7 +213,7 @@ scene.add(skyDome);
 {
   const stoneMat = rockMaterial();
   const geo = boulderGeometry(tier === 'low' ? 1 : 2);
-  const N = 150, mesh = new THREE.InstancedMesh(geo, stoneMat, N * 3);
+  const N = 60, mesh = new THREE.InstancedMesh(geo, stoneMat, N * 3);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s3 = new THREE.Vector3(), p3 = new THREE.Vector3();
   let sd = 11; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
   let n = 0;
@@ -320,45 +321,79 @@ function updateGates(dt: number) {
   gateMesh.instanceMatrix.needsUpdate = true;
 }
 
-// Snow spray: a little burst kicked up behind the board while surfing, thicker the faster you go.
-const SPRAY = 150;
-const sprayMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.035, 0),
-  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, depthWrite: false }), SPRAY);
+// Dirt: clods flung off the back wheels (more on hard carves, thrown to the outside of the turn) and a dust plume that hangs behind.
+// Both take the colour of the ground in the current region.
+const SPRAY = tier === 'low' ? 140 : 240;
+const clodGeo = new THREE.DodecahedronGeometry(0.16, 0);
+const sprayMesh = new THREE.InstancedMesh(clodGeo, new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 1 }), SPRAY);
 sprayMesh.frustumCulled = false; sprayMesh.count = SPRAY;
 scene.add(sprayMesh);
 const sprayP = new Float32Array(SPRAY * 7); // x y z vx vy vz life
 { const zero = new THREE.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < SPRAY; i++) sprayMesh.setMatrixAt(i, zero); }
 let sprayHead = 0;
-const sprayM = new THREE.Matrix4(), sprayQ = new THREE.Quaternion(), sprayS = new THREE.Vector3(), sprayV = new THREE.Vector3();
+const sprayM = new THREE.Matrix4(), sprayQ = new THREE.Quaternion(), sprayS = new THREE.Vector3(), sprayV = new THREE.Vector3(), sprayE = new THREE.Euler();
+const DUST = tier === 'low' ? 12 : 20;
+const dustTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d')!;
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.5, 'rgba(255,255,255,0.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
+})();
+const dust3 = Array.from({ length: DUST }, () => {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: dustTex, transparent: true, depthWrite: false, opacity: 0 }));
+  sp.visible = false; scene.add(sp); return { sp, vx: 0, vy: 0, vz: 0, life: 0 };
+});
+let dustHead = 0, dustClock = 0;
+const dirtCol = new THREE.Color(), dustCol = new THREE.Color();
 function updateSpray(dt: number) {
-  const sp = speedOf(flight);
-  if (flight.grounded && sp > 12) {
-    const n = Math.min(4, Math.round(sp / 30) + 1);
+  const sp = speedOf(flight), riding = !onFoot && flight.grounded;
+  const bm = biomeAt(progress);
+  dirtCol.setRGB(bm.ground[0] * 0.55, bm.ground[1] * 0.5, bm.ground[2] * 0.45);
+  (sprayMesh.material as THREE.MeshStandardMaterial).color.copy(dirtCol);
+  dustCol.setRGB(Math.min(1, bm.ground[0] * 0.5 + 0.5), Math.min(1, bm.ground[1] * 0.5 + 0.45), Math.min(1, bm.ground[2] * 0.5 + 0.4));
+  const sy = Math.sin(flight.yaw), cy = Math.cos(flight.yaw);
+  if (riding && sp > 8) {
+    const carve = Math.min(1, Math.abs(flight.roll) * 1.6), n = Math.min(7, Math.round(sp / 22 + carve * 3) + 1);
     for (let k = 0; k < n; k++) {
-      const i = sprayHead++ % SPRAY, o = i * 7, back = -1.1, side = (Math.random() - 0.5) * 1.6;
-      const sy = Math.sin(flight.yaw), cy = Math.cos(flight.yaw);
-      sprayP[o] = flight.x - back * sy + cy * side; // behind the board, spread across it
-      sprayP[o + 1] = flight.y - 1.0;
-      sprayP[o + 2] = flight.z - back * cy - sy * side;
-      sprayP[o + 3] = flight.vx * 0.25 + (Math.random() - 0.5) * 5 + cy * side * 1.5;
-      sprayP[o + 4] = 2 + Math.random() * 4 + sp * 0.04;
-      sprayP[o + 5] = flight.vz * 0.25 + (Math.random() - 0.5) * 5 - sy * side * 1.5;
-      sprayP[o + 6] = 0.9 + Math.random() * 0.5;
+      const i = sprayHead++ % SPRAY, o = i * 7, wheel = (k % 2 ? 1 : -1) * 0.6, out = -Math.sign(flight.roll || 1) * carve;
+      sprayP[o] = flight.x + 1.0 * sy + cy * wheel;          // back wheels (the board's tail is behind the heading)
+      sprayP[o + 1] = flight.y - RIDE_HEIGHT + 0.15;
+      sprayP[o + 2] = flight.z + 1.0 * cy - sy * wheel;
+      const side = (Math.random() - 0.5) * 4 + out * 7;
+      sprayP[o + 3] = flight.vx * 0.35 + sy * (3 + Math.random() * 4) + cy * side;
+      sprayP[o + 4] = 3.5 + Math.random() * 6 + sp * 0.04 + carve * 3;
+      sprayP[o + 5] = flight.vz * 0.35 + cy * (3 + Math.random() * 4) - sy * side;
+      sprayP[o + 6] = 0.7 + Math.random() * 0.6;
+    }
+    dustClock -= dt;
+    if (sp > 16 && dustClock <= 0) {
+      dustClock = 0.07;
+      const d = dust3[dustHead++ % DUST];
+      d.life = 1.4; d.sp.visible = true;
+      d.sp.position.set(flight.x + 1.2 * sy, flight.y - RIDE_HEIGHT + 0.6, flight.z + 1.2 * cy);
+      d.vx = flight.vx * 0.15 + (Math.random() - 0.5) * 2; d.vy = 1 + Math.random(); d.vz = flight.vz * 0.15 + (Math.random() - 0.5) * 2;
     }
   }
   for (let i = 0; i < SPRAY; i++) {
     const o = i * 7; let life = sprayP[o + 6];
     if (life <= 0) continue;
     life -= dt; sprayP[o + 6] = life;
-    sprayP[o + 4] -= 9 * dt; sprayP[o] += sprayP[o + 3] * dt; sprayP[o + 1] += sprayP[o + 4] * dt; sprayP[o + 2] += sprayP[o + 5] * dt;
-    sprayP[o + 3] *= 1 - 0.8 * dt; sprayP[o + 5] *= 1 - 0.8 * dt;
+    sprayP[o + 4] -= 22 * dt; sprayP[o] += sprayP[o + 3] * dt; sprayP[o + 1] += sprayP[o + 4] * dt; sprayP[o + 2] += sprayP[o + 5] * dt;
+    sprayP[o + 3] *= 1 - 1.2 * dt; sprayP[o + 5] *= 1 - 1.2 * dt;
     const gy = heightAt(sprayP[o], sprayP[o + 2]);
-    if (sprayP[o + 1] < gy) { sprayP[o + 1] = gy; sprayP[o + 4] = 0; }
-    const k = life > 0 ? Math.min(1, life * 2) : 0;
-    sprayV.set(sprayP[o], sprayP[o + 1], sprayP[o + 2]); sprayS.setScalar(k * (0.6 + (i % 4) * 0.25));
+    if (sprayP[o + 1] < gy) { sprayP[o + 1] = gy; sprayP[o + 4] *= -0.25; sprayP[o + 3] *= 0.5; sprayP[o + 5] *= 0.5; }
+    const k = life > 0 ? Math.min(1, life * 3) : 0;
+    sprayV.set(sprayP[o], sprayP[o + 1], sprayP[o + 2]); sprayS.setScalar(k * (0.5 + (i % 5) * 0.3));
+    sprayE.set(life * 9 + i, life * 7, i); sprayQ.setFromEuler(sprayE);
     sprayM.compose(sprayV, sprayQ, sprayS); sprayMesh.setMatrixAt(i, sprayM);
   }
   sprayMesh.instanceMatrix.needsUpdate = true;
+  for (const d of dust3) {
+    if (d.life <= 0) { d.sp.visible = false; continue; }
+    d.life -= dt; const age = 1 - d.life / 1.4;
+    d.sp.position.x += d.vx * dt; d.sp.position.y += d.vy * dt; d.sp.position.z += d.vz * dt; d.vx *= 1 - dt; d.vz *= 1 - dt;
+    d.sp.scale.setScalar(2.2 + age * 10);
+    const m = d.sp.material as THREE.SpriteMaterial; m.opacity = 0.55 * (1 - age) * Math.min(1, age * 5); m.color.copy(dustCol);
+  }
 }
 
 // One colossus on the first plateau, off the descent line: you pass beneath its gaze.
@@ -429,11 +464,12 @@ const read = createInput();
 const AUTO = /auto/.test(location.hash);
 let prevPitchIn = 0, prevFlare = false;
 // On foot (E): hop off the board, run, jump, sprint; E near the board gets back on.
-let onFoot = false, footGlide = false, footAir = 0, boosting = false, dust = 1; const foot = newFoot();
-const dropBoard = new THREE.Mesh((() => { const g = new THREE.CapsuleGeometry(0.5, 3.6, 4, 12); g.rotateX(Math.PI / 2); return g; })(), new THREE.MeshStandardMaterial({ color: 0xf1e6cc, roughness: 0.5 }));
-dropBoard.scale.set(1, 0.16, 1); dropBoard.visible = false; dropBoard.rotation.order = 'YXZ'; scene.add(dropBoard);
+let onFoot = false, footGlide = false, footAir = 0, boosting = false, dust = 1, boostT = 0; const foot = newFoot();
+const dropRig = makeBoard(); dropRig.setShadow(true);
+const dropBoard = dropRig.group; dropBoard.visible = false; dropBoard.rotation.order = 'YXZ'; scene.add(dropBoard);
 const brd = { x: 0, y: 0, z: 0, yaw: 0, sp: 0 };
 const BOARD_REACH = 11;
+const BOOST_T = 1.1, BOOST_ACC = 42; // seconds, units/s² of surge
 let airHold = 0, wingsOpen = false; // wings open only after holding the button in the air; the ground and the fall are the default
 
 // Landscape only: ask for the orientation lock where the browser allows it, otherwise pause behind a rotate prompt.
@@ -497,7 +533,7 @@ function step(dt: number) {
     if (!onFoot) { // hop off: the board slides on without you
       onFoot = true; wingsOpen = false; airHold = 0;
       const sp = Math.hypot(flight.vx, flight.vz);
-      brd.x = flight.x; brd.z = flight.z; brd.yaw = flight.yaw; brd.sp = flight.grounded ? sp : sp * 0.5; brd.y = heightAt(brd.x, brd.z) + 0.3;
+      brd.x = flight.x; brd.z = flight.z; brd.yaw = flight.yaw; brd.sp = flight.grounded ? sp : sp * 0.5; brd.y = heightAt(brd.x, brd.z);
       dropBoard.visible = true;
       foot.sp = Math.min(sp, SPRINT * 1.4); foot.buf = 0; foot.coyote = 0.1;
       const k = foot.sp / Math.max(sp, 1e-3); flight.vx *= k; flight.vz *= k;
@@ -537,7 +573,7 @@ function step(dt: number) {
     // the board slides on and slows to a stop
     const dx = -Math.sin(brd.yaw), dz = -Math.cos(brd.yaw), sa = (heightAt(brd.x + dx * 2, brd.z + dz * 2) - heightAt(brd.x - dx * 2, brd.z - dz * 2)) / 4;
     brd.sp = Math.max(0, brd.sp + (9.8 * (-sa) / Math.sqrt(1 + sa * sa) - 0.4 * brd.sp * 0.1 - 2.5) * dt);
-    brd.x += dx * brd.sp * dt; brd.z += dz * brd.sp * dt; brd.y += (heightAt(brd.x, brd.z) + 0.3 - brd.y) * Math.min(1, 12 * dt);
+    brd.x += dx * brd.sp * dt; brd.z += dz * brd.sp * dt; brd.y += (heightAt(brd.x, brd.z) - brd.y) * Math.min(1, 12 * dt); dropRig.roll(brd.sp * dt);
     dropBoard.position.set(brd.x, brd.y, brd.z); dropBoard.rotation.set(Math.atan(sa), brd.yaw, 0);
     const near = Math.hypot(flight.x - brd.x, flight.z - brd.z) < BOARD_REACH;
     read.setLabel(near ? 'BOARD' : 'BOARD');
@@ -558,6 +594,20 @@ function step(dt: number) {
     if (flight.y < rock) flight.y = rock;
   }
   }
+  // Boost (BOOST button, a quick tap on the stick, B, or pad B): spends stardust for a surge of speed along the line of travel.
+  if (c.boost && boostT <= 0 && dust >= 0.25) {
+    dust -= 0.3; boostT = BOOST_T; bus.emit('spectrum', 'updraft');
+    if (onFoot && flight.grounded) foot.sp = Math.min(SPRINT * 1.7, Math.max(foot.sp, 0) + 22);   // on foot: a dash
+  }
+  if (boostT > 0) {
+    boostT -= dt;
+    if (!onFoot) {
+      const sp = Math.hypot(flight.vx, flight.vz), k = Math.min(MAX_SPEED * 1.05, sp + BOOST_ACC * dt) / Math.max(sp, 1);
+      flight.vx *= k; flight.vz *= k;
+    }
+    boosting = true;
+  } else if (!onFoot) boosting = false;
+  if (!onFoot && flight.grounded) dust = Math.min(1, dust + 0.07 * dt);   // rolling slowly recharges the stardust
   collide(flight);
   updateGates(dt);
   nearMiss(flight);
@@ -575,7 +625,7 @@ function step(dt: number) {
 
 let backend = '?';
 let progress = 0;
-const hud = createHud(() => `${backend} ${tier} ${onFoot ? (footGlide ? 'glide' : 'foot') + ' dust ' + dust.toFixed(2) : flight.grounded ? 'carve' : wingsOpen ? 'wings' : 'fall'} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
+const hud = createHud(() => `${backend} ${tier} ${onFoot ? (footGlide ? 'glide' : 'foot') : flight.grounded ? 'ride' : wingsOpen ? 'wings' : 'fall'}${boostT > 0 ? ' BOOST' : ''} dust ${dust.toFixed(2)} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
 let frames = 0, acc = 0, lastT = performance.now();
 const tmp = new THREE.Vector3();
 let camYaw = 0; // the camera follows the heading with lag, so turning swings the figure across the frame instead of orbiting the view
@@ -603,7 +653,6 @@ function render() {
     if (frames % 6 === 0) scene.fog = new THREE.FogExp2(new THREE.Color().setRGB(bm.horizon[0], bm.horizon[1], bm.horizon[2]), 0.00011); // new object each time so the renderer picks the colour up
     hemi.color.setRGB(bm.horizon[0] * 0.3 + 0.7, bm.horizon[1] * 0.3 + 0.7, bm.horizon[2] * 0.3 + 0.7);
     dir.color.setRGB(bm.light[0], bm.light[1], bm.light[2]);
-    (sprayMesh.material as THREE.MeshBasicMaterial).color.setRGB(Math.min(1, bm.ground[0] * 0.5 + 0.55), Math.min(1, bm.ground[1] * 0.5 + 0.55), Math.min(1, bm.ground[2] * 0.5 + 0.55));
     motes.update(rdt, camera.position, bm.warm, bm.t);
     game.renderHud();
   }

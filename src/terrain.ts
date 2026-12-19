@@ -73,6 +73,12 @@ function baseHeight(x: number, z: number): number {
   h += (fbm(x / 800, z / 800) - 0.45) * (60 + 1500 * far) + far * 2200 * (0.4 + fbm(x / 2400 + 9, z / 2400));
   // A little texture in the channel itself.
   h += (fbm(x / 70, z / 70) - 0.45) * 5 * (1 - far);
+  // Rolling hills down the line (Michael, 2026-12-18: "more hills"): long rollers (~330 m apart, swelling in size) that pop you on
+  // the bigger crests, and broad mounds across the channel. Short ripples were tried and dropped: they threw the rider into the air constantly.
+  const inRun = smooth(250, 700, d) * (1 - far);
+  const swell = 0.55 + 0.45 * Math.sin(d / 610 + 0.7);
+  h += inRun * 9 * swell * Math.sin(d / 52 + 0.4 * Math.sin(d / 97));
+  h += inRun * (fbm(x / 65 + 31, z / 65) - 0.45) * 6;  // broad mounds across the channel
   // Lake basin flattens to the floor.
   const dl = Math.hypot(x, z - VALLEY_Z);
   h *= smooth(LAKE_R * 1.1, LAKE_R * 3.2, dl);

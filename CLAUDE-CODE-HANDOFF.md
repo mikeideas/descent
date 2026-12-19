@@ -7,7 +7,7 @@ Deploy (2026-12-18): LIVE at https://descent.michaelluisdiaz.com and https://des
 ## Paste this into Claude Code
 
 ```
-Clone https://github.com/mikeideas/descent and read CLAUDE-CODE-HANDOFF.md, then continue Descent (v0.5.0). Stack: TypeScript, Vite, Three.js (WebGPU + WebGL2 fallback). Run: npm i && npm run dev (npm test = vitest, npm run build:single = one-file build). Work autonomously, commit small, push to main.
+Clone https://github.com/mikeideas/descent and read CLAUDE-CODE-HANDOFF.md, then continue Descent (v0.6.0). Stack: TypeScript, Vite, Three.js (WebGPU + WebGL2 fallback). Run: npm i && npm run dev (npm test = vitest, npm run build:single = one-file build). Work autonomously, commit small, push to main.
 
 Next tasks, in order:
 0. REALISM, first pass DONE in v0.5.0 (see State). Still open: true mocap clips (CMU / Rokoko free, retargeted to the rider rig), a closer-to-life face/hands under the hood, scanned rock LODs, grass, better sky/atmosphere. Original brief (Michael, 2026-12-18): everything is too low poly. Replace the primitive rider with a hyper-realistic skinned humanoid in a real army sniper ghillie suit (dense layered jute/burlap strands in olive, brown and tan, hooded, with the strands on arms, legs, back and hood). Use a rigged glTF/GLB character (CC0 or properly licensed: Mixamo/Adobe-free rigs, Sketchfab CC0, Quaternius UAL2 for animation retargeting; check each licence, do not commit paid packs to the public repo) with mocap clips (idle, jog, sprint, jump, fall, land-roll, glide/prone) driven by AnimationMixer and blended by foot.ts state. Ghillie strands: instanced or skinned strand cards with wind and motion sway; keep the stardust tips lit by charge (see being.ts tufts/dust). Also raise world fidelity: higher-res terrain mesh and normal-mapped rock/ground textures, real tree models, PBR materials, soft shadows, better sky and atmosphere. Keep 60 fps on a mid phone by using quality tiers (src/core/quality.ts).
@@ -18,7 +18,9 @@ Next tasks, in order:
 Rules: no snow biomes; silent game; steering already halved; test with npx tsc --noEmit and npx vitest run before every push.
 ```
 
-## State (v0.5.0, 2026-12-18)
+## State (v0.6.0, 2026-12-18)
+- v0.6.0 (Michael: more hills, fewer rocks, cruising, boost, all-terrain skateboard, dirt): long rollers (~330 m apart, 9 m swing) and broad mounds down the channel (src/terrain.ts; short ripples were tried and dropped, too much air); boulders 1,300/600 and spires 180/90 (medium/low), kept 90+ units off the line, cairns 60; rolling drag lowered (src/carve.ts). BOOST: touch button left of HOP, a quick tap on the stick, B key, or pad B; costs 0.3 stardust, 1.1 s surge (42 u/s²); stardust recharges +0.07/s while rolling. Board is a mountainboard built in code (src/board.ts: kicked deck, straps, trucks, four treaded tyres that spin). Dirt clods off the back wheels (more on hard carves) and a dust plume, coloured by region.
+
 - Password gate: worker/index.js runs before the static assets (wrangler.jsonc). Password is the one Michael chose; only salted hashes are in the code. A correct entry sets a ~400-day HttpOnly cookie, so each browser logs in once. Light gate: move the hash to a Worker secret for a stronger one.
 - Rider (src/being.ts): Quaternius UAL mannequin (CC0, src/assets/rider.glb) driven by AnimationMixer: idle/jog/sprint blended by speed, jump start/loop/land, roll on fast landings, crouch on the board, A/T pose turned prone for the glide. Clips are hand-keyed, not mocap.
 - Ghillie: 2,400 / 4,000 / 6,000 jute strand cards (low/medium/high) generated over the skin in the bind pose and skinned to the same skeleton; shader sways them with the airflow, gravity and flutter. 12% of strands carry stardust tips (lit = dust charge, blaze when boosting). Spectrum scarf kept, pinned at the neck bone.

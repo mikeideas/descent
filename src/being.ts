@@ -9,6 +9,7 @@ import { attribute, uniform, uv, positionLocal, time, sin, vec3, float, smoothst
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import riderUrl from './assets/rider.glb?url';
+import { makeBoard, DECK_TOP } from './board';
 
 export interface BeingState {
   x: number; y: number; z: number;
@@ -21,6 +22,7 @@ export interface BeingState {
 
 export const FIGURE_H = 4.6;   // world units, about 1.8 m
 const HIP_H = 2.45;            // hips above the soles when standing (matches foot.ts FOOT)
+const RIDE_H = 1.2;            // body origin above the ground while riding (carve.ts RIDE_HEIGHT)
 const GRAV = -13, DRAG = 2.3;
 
 /** A grid of particles pinned along its top row to points on the body. */
@@ -247,11 +249,9 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
   const suitMat = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0 });
   suitMat.colorNode = vertexColor();
 
-  // Surfboard: only while riding the surface.
-  const boardMat = new THREE.MeshStandardMaterial({ color: 0xe9dfc6, roughness: 0.35, metalness: 0.05 });
-  const boardGeo = new THREE.CapsuleGeometry(0.5, 3.6, 6, 16); boardGeo.rotateX(Math.PI / 2);
-  const board = new THREE.Mesh(boardGeo, boardMat); board.scale.set(1, 0.14, 1); board.position.y = -1.22;
-  board.visible = false; board.castShadow = !!opts.shadows; root.add(board);
+  // All-terrain skateboard: only while riding the surface. Its origin is the ground, RIDE_HEIGHT below the body origin.
+  const boardRig = makeBoard(); boardRig.setShadow(!!opts.shadows);
+  const board = boardRig.group; board.position.y = -RIDE_H; board.visible = false; root.add(board);
 
   // Spectrum scarf (verlet cloth), pinned at the neck.
   const scarfMat = new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide, emissive: 0xffffff, emissiveIntensity: 0.25 });
@@ -356,9 +356,11 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     const lean = run && !jumping ? -Math.min(0.22, sp * 0.008) : riding ? 0.12 : 0;
     root.rotation.set(run ? 0 : (s.grounded ? s.pitch * 0.5 : s.pitch), s.yaw, run ? 0 : -s.roll);
     body.rotation.set(-Math.PI / 2 * prone + lean, stance, riding ? s.roll * 0.35 : 0);
-    // Standing, the hips sit HIP_H above the soles; on the board the soles sit on the deck (RIDE_HEIGHT below the body origin).
-    body.position.y = riding ? HIP_H - 1.08 : 0;
-    board.visible = boardK > 0.05; board.scale.set(boardK, 0.14, boardK);
+    // Standing, the hips sit HIP_H above the soles; on the board the soles stand on the deck.
+    body.position.y = riding ? HIP_H - RIDE_H + DECK_TOP : 0;
+    board.visible = boardK > 0.05; board.scale.setScalar(Math.max(boardK, 1e-3));
+    if (riding) boardRig.roll(sp * dt);
+    board.rotation.x = riding ? s.pitch * 0.5 : 0;   // the root carries half the slope pitch; the board takes the rest, so all four wheels sit on the ground
 
     if (mixer) mixer.update(dt);
 

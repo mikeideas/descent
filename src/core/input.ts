@@ -1,14 +1,14 @@
 // Keyboard, gamepad and on-screen touch controls to two analog axes (pitch, roll) and a flare/hop button.
 // Touch: a floating stick anywhere in the left half (appears under the thumb) (drag up = nose up, left/right = steer), a big button at bottom right
 // (tap = hop from the surface, hold = flare in the air). Controls are shown only on touch devices.
-export interface Controls { pitch: number; roll: number; flare: boolean; space: boolean; shift: boolean; interact: boolean }
+export interface Controls { pitch: number; roll: number; flare: boolean; space: boolean; shift: boolean; interact: boolean; boost: boolean }
 
 const SIZE = 150, KNOB = 64, R = 48; // px
 
 export function createInput() {
   const keys = new Set<string>();
-  let interactP = false, interactLabel: HTMLElement | null = null;
-  addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'KeyE' && !e.repeat) interactP = true; });
+  let interactP = false, interactLabel: HTMLElement | null = null, boostP = false;
+  addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'KeyE' && !e.repeat) interactP = true; if (e.code === 'KeyB' && !e.repeat) boostP = true; });
   addEventListener('keyup', (e) => keys.delete(e.code));
 
   let sx = 0, sy = 0;           // stick deflection -1..1 (y: up is negative)
@@ -30,22 +30,23 @@ export function createInput() {
       'position:fixed;left:0;top:0;width:50vw;height:100vh;touch-action:none;z-index:2;-webkit-user-select:none;user-select:none');
     document.body.append(zone, ring);
 
-    let stickId = -1, ox = 0, oy = 0;
+    let stickId = -1, ox = 0, oy = 0, downT = 0, maxM = 0;
     const move = (e: PointerEvent) => {
       let dx = e.clientX - ox, dy = e.clientY - oy;
-      const m = Math.hypot(dx, dy);
+      const m = Math.hypot(dx, dy); maxM = Math.max(maxM, m);
       if (m > R) { dx = (dx / m) * R; dy = (dy / m) * R; }
       sx = dx / R; sy = dy / R;
       knob.style.transform = `translate(${dx}px,${dy}px)`;
     };
     const release = (e: PointerEvent) => {
       if (e.pointerId !== stickId) return;
+      if (performance.now() - downT < 220 && maxM < 14) boostP = true;   // a quick tap on the stick (no drag) is a boost
       stickId = -1; sx = sy = 0; knob.style.transform = ''; ring.style.display = 'none';
     };
     zone.addEventListener('pointerdown', (e) => {
       if (stickId !== -1) return;
       stickId = e.pointerId; zone.setPointerCapture(e.pointerId);
-      ox = e.clientX; oy = e.clientY;
+      ox = e.clientX; oy = e.clientY; downT = performance.now(); maxM = 0;
       ring.style.left = `${ox - SIZE / 2}px`; ring.style.top = `${oy - SIZE / 2}px`; ring.style.display = 'block';
       move(e); e.preventDefault();
     });
@@ -64,6 +65,14 @@ export function createInput() {
       `position:fixed;right:calc(30px + env(safe-area-inset-right));bottom:calc(${SIZE + 16}px + env(safe-area-inset-bottom));width:84px;height:44px;border-radius:22px;` +
       'background:rgba(244,239,224,0.12);border:2px solid rgba(244,239,224,0.35);touch-action:none;z-index:3;display:flex;align-items:center;justify-content:center;' +
       'font:600 11px system-ui;letter-spacing:.08em;color:rgba(244,239,224,0.85);-webkit-user-select:none;user-select:none');
+    const bb = css(document.createElement('div'),
+      `position:fixed;right:calc(${SIZE + 24}px + env(safe-area-inset-right));bottom:calc(30px + env(safe-area-inset-bottom));width:84px;height:84px;border-radius:50%;` +
+      'background:rgba(255,206,120,0.18);border:2px solid rgba(255,214,140,0.6);touch-action:none;z-index:3;display:flex;align-items:center;justify-content:center;' +
+      'font:700 12px system-ui;letter-spacing:.1em;color:rgba(255,228,180,0.95);-webkit-user-select:none;user-select:none');
+    bb.textContent = 'BOOST'; document.body.appendChild(bb);
+    bb.addEventListener('pointerdown', (e) => { boostP = true; bb.style.background = 'rgba(255,206,120,0.45)'; e.preventDefault(); e.stopPropagation(); });
+    const bbOff = () => { bb.style.background = 'rgba(255,206,120,0.18)'; };
+    bb.addEventListener('pointerup', bbOff); bb.addEventListener('pointercancel', bbOff);
     ib.textContent = 'GET OFF'; interactLabel = ib; document.body.appendChild(ib);
     ib.addEventListener('pointerdown', (e) => { interactP = true; e.preventDefault(); e.stopPropagation(); });
     const on = (e: PointerEvent) => { flareHeld = true; btn.setPointerCapture(e.pointerId); btn.style.background = 'rgba(244,239,224,0.35)'; e.preventDefault(); };
@@ -85,8 +94,9 @@ export function createInput() {
       flare = flare || !!gp.buttons[0]?.pressed;
     }
     const interact = interactP || !!gp?.buttons[2]?.pressed && !wasPad; wasPad = !!gp?.buttons[2]?.pressed; interactP = false;
-    return { pitch, roll, flare, space: keys.has('Space') || flareHeld || !!gp?.buttons[0]?.pressed, shift: keys.has('ShiftLeft') || keys.has('ShiftRight') || (!!gp && Math.hypot(gp.axes[0], gp.axes[1]) > 0.85), interact };
+    const boost = boostP || !!gp?.buttons[1]?.pressed && !wasPadB; wasPadB = !!gp?.buttons[1]?.pressed; boostP = false;
+    return { pitch, roll, flare, space: keys.has('Space') || flareHeld || !!gp?.buttons[0]?.pressed, shift: keys.has('ShiftLeft') || keys.has('ShiftRight') || (!!gp && Math.hypot(gp.axes[0], gp.axes[1]) > 0.85), interact, boost };
   };
-  let wasPad = false;
+  let wasPad = false, wasPadB = false;
   return Object.assign(read, { setLabel(t: string) { if (interactLabel && interactLabel.textContent !== t) interactLabel.textContent = t; } });
 }
