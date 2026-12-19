@@ -7,7 +7,7 @@
 // right stick = tail (back) foot. "setup" = how far a stick is pushed toward the end of the board under that foot:
 // tail stick DOWN, nose stick UP.
 //
-// Riding   lean: both sticks the same way sideways (one stick alone works too, at less rate)
+// Riding   turn: the triggers (LT / RT, touch: tilt or the turn pads). The sticks never steer; sideways they slide that foot.
 //          powerslide: sticks pushed opposite ways sideways (toward or away from each other)
 //          manual: tail stick gently down (0.15..0.75); nose manual: nose stick gently up
 //          pump: tail stick up or nose stick down, then release (main.ts gives speed on a downslope)
@@ -20,9 +20,10 @@
 //          (0.12 s after the pop, +0.08 s once a flip is seen). Toward the heel side (screen-left for regular) = kickflip,
 //          toe side = heelflip. A fast, straight-sideways flick spins it twice.
 // Scoop    the pop stick moving sideways during setup/window: heel side = backside shove-it, toe side = frontside; a big or fast scoop = 360.
-// Spin     in the air, both sticks the same way sideways: body turns up to 7 rad/s (frontside/backside 180, 360...).
-// Catch    after the window and 0.15 s, each stick back near centre catches with that foot; both = caught, if the board is near flat
-//          (within 35 degrees of a whole flip and of a half shuv turn). Once caught the board settles flat and the sticks tweak it.
+// Spin     in the air, the triggers turn the body up to 7 rad/s (frontside/backside 180, 360...).
+// Catch    automatic, as in Skater XL: once the window is over and the board has finished its flip and scoop, the feet catch it.
+//          Once caught the board
+//          settles flat and the sticks tilt it: same way sideways = roll to an edge, both outward = shifty (toes to the line), y = pitch.
 // Grab     hold a hand's grab while caught: front hand (left, regular) + nose tweaked up = nosegrab, plain = melon, shifty = mute;
 //          back hand (right) + tail tweaked up (nose down) = tailgrab, plain = indy, shifty = stalefish. Both sticks down tweaks the nose up.
 // Turn     triggers (or Q / R) spin the body in the air and add to the carve on the ground.
@@ -42,7 +43,7 @@ export const SETUP = { IN: 0.8, MAG_IN: 0.8, MAG_SETUP: 0.325, CANCEL: 0.2, POP_
 export const HIGH = { GAIN: 1.1, DECAY: 5 };
 export const FLICK = { SPEED: 8, MIN_ANG: 15, MAX_ANG: 150, PRE_KEEP: 0.3, WINDOW: 0.12, EXTRA: 0.08, DOUBLE_SPEED: 45 };
 export const SCOOP = { MIN: 0.35, BIG: 0.85, FAST: 14 };
-export const RATES = { FLIP: 2.6 /* turns/s */, SHUV: 2.4 /* half turns/s */, SPIN_MAX: 7, SPIN_ACC: 22, SPIN_DAMP: 3 };
+export const RATES = { FLIP: 3.0 /* turns/s */, SHUV: 3.4 /* half turns/s */, SPIN_MAX: 7, SPIN_ACC: 22, SPIN_DAMP: 3 };
 export const CATCH = { MIN_T: 0.15, CENTRE: 0.35, ALIGN: 35 * Math.PI / 180 };
 export const MANUAL = { LO: 0.15, HI: 0.75 };
 
@@ -179,24 +180,22 @@ export function stepTricks(st: TrickState, inp: TrickInput, grounded: boolean, d
     st.flip += Math.sign(st.flipTarget - st.flip) * Math.min(Math.abs(st.flipTarget - st.flip), RATES.FLIP * dt);
     st.shuv += Math.sign(st.shuvTarget - st.shuv) * Math.min(Math.abs(st.shuvTarget - st.shuv), RATES.SHUV * dt);
     // body spin: both sticks the same way sideways
-    const sp = Math.abs(inp.turn ?? 0) > 0.1 ? Math.max(-1, Math.min(1, inp.turn!)) : spinInput(inp);   // triggers first, else both sticks
+    const sp = spinInput(inp);   // Skater XL: the triggers spin the body; the sticks stay on the feet
     if (sp) st.spinVel += (sp * RATES.SPIN_MAX - st.spinVel) * Math.min(1, RATES.SPIN_ACC * dt / RATES.SPIN_MAX);
     else st.spinVel *= Math.max(0, 1 - RATES.SPIN_DAMP * dt);
     st.spin += st.spinVel * dt;
-    // catch: after the window, each foot catches as its stick comes back near centre
+    // catch (Skater XL default): once the flick window is over and the board has finished its flip and scoop, the feet catch it.
     if (!st.caught && st.airT > Math.max(st.window, CATCH.MIN_T)) {
-      if (mag(nose) < CATCH.CENTRE) st.caughtL = true;
-      if (mag(tail) < CATCH.CENTRE) st.caughtR = true;
       const flipOff = Math.abs(st.flip - Math.round(st.flip)) * Math.PI * 2, shuvOff = Math.abs(st.shuv - Math.round(st.shuv)) * Math.PI;
-      if (st.caughtL && st.caughtR && flipOff < CATCH.ALIGN && shuvOff < CATCH.ALIGN) st.caught = true;
+      if (st.flip === st.flipTarget && st.shuv === st.shuvTarget && flipOff + shuvOff < 1e-6) st.caught = st.caughtL = st.caughtR = true;
     }
     if (st.caught) {
       // the board settles flat on the feet, and the sticks tweak it
       st.flip += (Math.round(st.flip) - st.flip) * Math.min(1, 14 * dt); st.shuv += (Math.round(st.shuv) - st.shuv) * Math.min(1, 14 * dt);
       const k = Math.min(1, 10 * dt);
       st.tweak.pitch += ((nose.y + tail.y) * 0.35 - st.tweak.pitch) * k;                  // both sticks down = nose up (radians)
-      st.tweak.roll += ((nose.x - tail.x) * 0.25 - st.tweak.roll) * k;
-      st.tweak.shifty += ((nose.x + tail.x) * 0.4 * (sp ? 0 : 1) - st.tweak.shifty) * k;
+      st.tweak.roll += ((nose.x + tail.x) * 0.22 - st.tweak.roll) * k;                   // both sticks the same way: board rolls to an edge
+      st.tweak.shifty += ((tail.x - nose.x) * 0.45 - st.tweak.shifty) * k;               // both outward: toes turn toward the line (shifty)
       if (inp.grabL || inp.grabR) {
         const front = !!inp.grabL && !inp.grabR, sh = Math.abs(st.tweak.shifty) > 0.15;
         const g = front ? (st.tweak.pitch > 0.12 ? 'Nosegrab' : sh ? 'Mute' : 'Melon') : (st.tweak.pitch < -0.12 ? 'Tailgrab' : sh ? 'Stalefish' : 'Indy');
@@ -207,7 +206,7 @@ export function stepTricks(st: TrickState, inp: TrickInput, grounded: boolean, d
     if (grounded && st.airT > 0.08) {
       const flipOff = Math.abs(st.flip - Math.round(st.flip)) * Math.PI * 2, shuvOff = Math.abs(st.shuv - Math.round(st.shuv)) * Math.PI;
       const spinOff = Math.abs(st.spin - Math.round(st.spin / Math.PI) * Math.PI);
-      if (!st.caught) ev.push({ kind: 'bail', why: 'not caught' });
+      if (!st.caught) ev.push({ kind: 'bail', why: 'still flipping' });
       else if (flipOff > 1.55 || shuvOff > 1.55) ev.push({ kind: 'bail', why: 'board off' });
       else if (spinOff > 1.05) ev.push({ kind: 'bail', why: 'sideways' });
       else ev.push({ kind: 'land', name: trickName(st.flipTarget, st.shuvTarget, st.spin, st.nollie, st.grab), points: trickPoints(st) });
@@ -226,17 +225,20 @@ export function startAir(st: TrickState) {
   st.flip = st.flipTarget = st.shuv = st.shuvTarget = 0; st.spin = 0; st.spinVel = 0; st.caught = st.caughtL = st.caughtR = true; st.grab = ''; st.grabT = 0;
 }
 
-/** Air spin input: both sticks pushed the same way sideways (-1..1, + = frontside for regular stance). */
-export function spinInput(inp: TrickInput): number {
-  const a = inp.nose.x, b = inp.tail.x;
-  if (Math.sign(a) !== Math.sign(b) || Math.abs(a) < 0.45 || Math.abs(b) < 0.45) return 0;
-  return Math.sign(a) * Math.min(Math.abs(a), Math.abs(b));
+/** Skater XL stance mapping: each stick is the foot on its side. Regular: left stick = nose foot, right = tail foot. Goofy: right stick
+ *  = nose foot, left = tail foot, mirrored across (and the triggers too) so the same outward flick is a kickflip in either stance. */
+export function stanceSticks(left: Stick, right: Stick, turn: number, goofy: boolean): TrickInput {
+  const sg = goofy ? -1 : 1, mir = (v: Stick) => ({ x: v.x * sg, y: v.y });
+  return { nose: mir(goofy ? right : left), tail: mir(goofy ? left : right), turn: turn * sg };
 }
 
-/** Ground lean from both sticks: same way = carve (rate follows the smaller stick); one stick alone works at 70%. */
+/** Air spin input: the triggers only (-1..1, + = frontside for regular stance). In Skater XL the sticks never spin or steer. */
+export function spinInput(inp: TrickInput): number {
+  const t = inp.turn ?? 0;
+  return Math.abs(t) > 0.1 ? Math.max(-1, Math.min(1, t)) : 0;
+}
+
+/** Ground turn: the triggers only (Skater XL turns with LT / RT; sideways on a stick just slides that foot). */
 export function leanInput(inp: TrickInput): number {
-  const a = inp.nose.x, b = inp.tail.x, t = inp.turn ?? 0;
-  if (Math.abs(t) > 0.1) return Math.max(-1, Math.min(1, t));
-  if (Math.abs(a) > 0.25 && Math.abs(b) > 0.25) return Math.sign(a) === Math.sign(b) ? Math.sign(a) * Math.min(Math.abs(a), Math.abs(b)) : 0;
-  return Math.abs(a) > 0.1 ? a * 0.7 : Math.abs(b) > 0.1 ? b * 0.7 : 0;
+  return spinInput(inp);
 }

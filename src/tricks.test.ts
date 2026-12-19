@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newTricks, stepTricks, trickName, spinInput, leanInput, detectFlick, type TrickInput, type TrickEvent } from './tricks';
+import { newTricks, stepTricks, trickName, spinInput, leanInput, detectFlick, stanceSticks, type TrickInput, type TrickEvent } from './tricks';
 
 const dt = 1 / 60;
 const S = (nx: number, ny: number, tx: number, ty: number): TrickInput => ({ nose: { x: nx, y: ny }, tail: { x: tx, y: ty } });
@@ -37,8 +37,12 @@ describe('dual-stick tricks', () => {
     const { ev } = play([[8, S(0, 0, 0, 1), true], [1, S(-0.35, 0, 0, 1), true], [1, S(-0.7, 0, 0, 1), true], [1, S(-1, 0, 0, 1), true], [1, S(-1, 0, 0, 0), true], [60, idle, false], [1, idle, true]]);
     expect(landed(ev)).toBe('Kickflip');
   });
-  it('holding the flick stick out means the foot never comes back: not caught, bail', () => {
+  it('the catch is automatic (Skater XL): holding the flick stick out still lands the flip', () => {
     const { ev } = play([[10, S(0, 0, 0, 1), true], [1, idle, true], [1, idle, false], [60, S(-1, -0.2, 0, 0), false], [1, S(-1, -0.2, 0, 0), true]]);
+    expect(landed(ev)).toMatch(/Kickflip/);
+  });
+  it('landing while the board is still flipping is a bail', () => {
+    const { ev } = play([[10, S(0, 0, 0, 1), true], [1, idle, true], [1, idle, false], [1, S(-1, 0, 0, 0), false], [8, idle, false], [1, idle, true]]);
     expect(landed(ev)).toBe('BAIL');
   });
   it('scooping the tail to the heel side while set up: pop shove-it (backside)', () => {
@@ -51,10 +55,12 @@ describe('dual-stick tricks', () => {
     const { ev } = play([[4, S(0, 0, 0, 1), true], ...scoop, [1, idle, true], [1, idle, false], ...flickNose(-1), [70, idle, false], [1, idle, true]]);
     expect(landed(ev)).toBe('360 Flip');
   });
-  it('both sticks the same way in the air spins the body; land a 180', () => {
-    const { st, ev } = play([[10, S(0, 0, 0, 1), true], [1, idle, true], [27, S(0.9, 0, 0.9, 0), false], [40, idle, false], [1, idle, true]]);
-    expect(landed(ev)).toMatch(/^FS 180 /);
-    expect(Math.abs(st.lastSpin)).toBeGreaterThan(2.5);
+  it('the sticks never spin the body: both the same way in the air (after the flick window) roll the board instead', () => {
+    const ease: [number, TrickInput, boolean][] = [0.2, 0.4, 0.6, 0.8].map((x) => [1, S(x, 0, x, 0), false]);
+    const { st, ev } = play([[10, S(0, 0, 0, 1), true], [1, idle, true], [20, idle, false], ...ease, [20, S(0.9, 0, 0.9, 0), false]]);
+    expect(st.spin).toBe(0);
+    expect(st.tweak.roll).toBeGreaterThan(0.2);
+    void ev;
   });
   it('grab while caught', () => {
     const st = newTricks(), ev: TrickEvent[] = [];
@@ -79,12 +85,19 @@ describe('dual-stick tricks', () => {
     const { ev } = play([[10, S(0, 0, 0, 1), true], [1, idle, true], [27, { ...idle, turn: -1 }, false], [40, idle, false], [1, idle, true]]);
     expect(landed(ev)).toMatch(/^BS 180 /);
   });
+  it('goofy: the left stick pops (down), the right stick flicks, and flicking it out to the right is the kickflip', () => {
+    const G = (l: [number, number], r: [number, number]) => stanceSticks({ x: l[0], y: l[1] }, { x: r[0], y: r[1] }, 0, true);
+    const { ev } = play([[10, G([0, 1], [0, 0]), true], [1, G([0, 0], [0, 0]), true], [1, G([0, 0], [0, 0]), false], [1, G([0, 0], [0.5, -0.1]), false], [1, G([0, 0], [1, -0.1]), false], [70, G([0, 0], [0, 0]), false], [1, G([0, 0], [0, 0]), true]]);
+    expect(landed(ev)).toBe('Kickflip');
+    expect(stanceSticks({ x: 0, y: 1 }, { x: 0, y: 0 }, 0, false).nose.y).toBe(1);   // regular: the left stick is the nose foot
+  });
   it('helpers', () => {
     expect(trickName(1, 2, 0, false, '')).toBe('360 Flip');
     expect(trickName(-1, -1, Math.PI, true, '')).toBe('FS 180 Nollie Varial Heelflip');
-    expect(spinInput(S(0.9, 0, 0.8, 0))).toBeGreaterThan(0.5);
-    expect(spinInput(S(0.9, 0, -0.8, 0))).toBe(0);
-    expect(leanInput(S(-0.6, 0, -0.8, 0))).toBeCloseTo(-0.6);
+    expect(spinInput(S(0.9, 0, 0.8, 0))).toBe(0);                 // sticks never spin
+    expect(spinInput({ ...S(0, 0, 0, 0), turn: 0.7 })).toBeCloseTo(0.7);
+    expect(leanInput(S(-0.6, 0, -0.8, 0))).toBe(0);               // ... or steer
+    expect(leanInput({ ...S(0, 0, 0, 0), turn: -0.5 })).toBeCloseTo(-0.5);
     expect(detectFlick({ x: 0, y: -1 }, { x: 0, y: 0 }, dt)).toBeNull();      // straight up is not a flip
   });
 });

@@ -8,6 +8,8 @@ import { Spectrum } from './spectrum';
 import { Bus } from './core/events';
 import { createLoop } from './core/loop';
 import { createInput } from './core/input';
+import { createMenu } from './core/menu';
+import { settings } from './core/settings';
 import { createHud } from './core/hud';
 import { TIERS, pickTier, adapt, type Tier } from './core/quality';
 import { newFlight, stepFlight, speedOf, MAX_SPEED } from './flight';
@@ -18,7 +20,7 @@ import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './car
 import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
 import { createGame, createOrbs } from './game';
 import { createMotes } from './motes';
-import { newTricks, stepTricks, startAir, leanInput, trickName, trickPoints, type TrickInput } from './tricks';
+import { newTricks, stepTricks, startAir, leanInput, stanceSticks, trickName, trickPoints, type TrickInput } from './tricks';
 import { makeRails, nearRail, grindName, SNAP, type Rail } from './rails';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeBoard } from './board';
@@ -541,6 +543,7 @@ attach(flight, heightAt);
 }
 const motes = createMotes(scene);
 const read = createInput();
+const menu = createMenu(matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window);
 const AUTO = /auto/.test(location.hash);
 const STILL = /still/.test(location.hash);
 const POSE = /pose=(\w+)/.exec(location.hash)?.[1] ?? '';
@@ -587,11 +590,11 @@ function tryLockRail() {
     const n = nearRail(r, flight.x, flight.z); if (!n || n.dist > SNAP) continue;
     const board = flight.y - RIDE_HEIGHT;
     if (board > n.y + 0.9 || board < n.y - 1.4) continue;
-    if (trk.phase === 'air' && !trk.caught) { game.bail('not caught'); bailT = 1; flight.vx *= 0.35; flight.vz *= 0.35; trk.phase = 'ride'; return; }
+    if (trk.phase === 'air' && !trk.caught) { game.bail('still flipping'); bailT = 1; flight.vx *= 0.35; flight.vz *= 0.35; trk.phase = 'ride'; return; }
     if (trk.phase === 'air' && (Math.round(trk.flipTarget) || Math.round(trk.shuvTarget))) game.trick(trickName(trk.flipTarget, trk.shuvTarget, 0, trk.nollie, trk.grab).toUpperCase() + ' IN', trickPoints(trk), 2);
     const along = flight.vx * r.dx + flight.vy * r.dy + flight.vz * r.dz, dir = along >= 0 ? 1 : -1;
-    const railYaw = Math.atan2(-r.dx * dir, -r.dz * dir), boardYaw = flight.yaw + trk.spin;
-    trk.phase = 'ride'; trk.spin = Math.atan2(Math.sin(boardYaw - railYaw), Math.cos(boardYaw - railYaw)); trk.flip = trk.flipTarget = trk.shuv = trk.shuvTarget = 0;
+    const sgn = settings.goofy ? -1 : 1, railYaw = Math.atan2(-r.dx * dir, -r.dz * dir), boardYaw = flight.yaw + trk.spin * sgn;
+    trk.phase = 'ride'; trk.spin = sgn * Math.atan2(Math.sin(boardYaw - railYaw), Math.cos(boardYaw - railYaw)); trk.flip = trk.flipTarget = trk.shuv = trk.shuvTarget = 0;
     flight.yaw = railYaw;
     grind = { r, s: n.s, dir, speed: Math.max(10, Math.abs(along)), t: 0, name: '' };
     flight.grounded = true; flight.air = 0;
@@ -601,7 +604,7 @@ function tryLockRail() {
 /** Ride the rail: gravity along it, a little friction; pop out with the sticks, or roll off the end. */
 function stepGrind(c: ReturnType<typeof read>, tin: TrickInput, dt: number) {
   const g = grind!, r = g.r;
-  g.t += dt; g.name = grindName(trk.spin, c.left, c.right, r.ledge);
+  g.t += dt; g.name = grindName(trk.spin, tin.nose, tin.tail, r.ledge);
   g.speed = Math.max(4, g.speed + (-9.8 * r.dy * g.dir - 0.6) * dt);
   g.s += g.dir * g.speed * dt;
   const x = r.ax + r.dx * g.s, y = r.ay + r.dy * g.s, z = r.az + r.dz * g.s;
@@ -680,13 +683,17 @@ function step(dt: number) {
     lastTin = POSE === 'setup' ? S(0, 0.8, 0, 1) : POSE === 'flick' ? S(-1, -0.2, 0, 0) : S(0, 0, 0, 0); c0grab = POSE === 'grab' ? 'R' : '';
     if (POSE !== 'setup') { flight.grounded = false; }
   }
-  if (portrait() || STILL) return;
+  menu.poll();
+  if (portrait() || STILL || menu.open) return;
   const c = read();
-  const tin: TrickInput = { nose: c.left, tail: c.right, turn: c.turn };
-  lastTin = tin;      // regular stance: left foot on the nose, right foot on the tail
+  // Stance (Skater XL): each stick is the foot on its side. Regular: left foot on the nose, right foot on the tail. Goofy: the
+  // right stick is the nose foot and the left the tail foot, mirrored across so the same outward flick is still a kickflip.
+  // The trick system works in the rider's own frame (toe side = +x); the triggers are mirrored in and the results out (sg).
+  const sg = settings.goofy ? -1 : 1, tin: TrickInput = stanceSticks(c.left, c.right, c.turn, settings.goofy);
+  lastTin = tin;
   if (AUTO && !onFoot) { // test autopilot (#auto): follows the channel so screenshots and demo captures show real riding
     const tx = pathX(flight.z - 70), want = Math.atan2(-(tx - flight.x), 70), err = Math.atan2(Math.sin(want - flight.yaw), Math.cos(want - flight.yaw));
-    c.roll = Math.max(-1, Math.min(1, -err * 2.2));
+    c.roll = Math.max(-1, Math.min(1, -err * 2.2)); c.turn = c.roll; tin.turn = c.turn * sg;
   }
   if (c.interact) {
     if (!onFoot) { // hop off: the board slides on without you
@@ -743,10 +750,10 @@ function step(dt: number) {
   else if (!onFoot) {
   if (flight.grounded) {
     wingsOpen = false; airHold = 0; wingsLatch = false;
-    // carve: lean with both sticks the same way (or one alone); sticks opposite ways = powerslide (brake)
+    // carve: the triggers (or tilt / turn pads); sticks toward or away from each other = powerslide (brake)
     sliding = trk.slide;
     if ((c.space && !prevSpace) || c.tapHop) { jump(flight); airHold = 0; startAir(trk); }   // easy ollie: HOP button, Space, pad A, or a tap on the right stick
-    else stepCarve(flight, bailT > 0 ? 0 : leanInput(tin), sliding || bailT > 0, dt, heightAt);
+    else stepCarve(flight, bailT > 0 ? 0 : leanInput(tin) * sg, sliding || bailT > 0, dt, heightAt);   // the triggers turn; never the sticks
   }
   if (!flight.grounded) {
     airHold = c.shift ? airHold + dt : 0;
@@ -763,7 +770,8 @@ function step(dt: number) {
   // Foot-stick tricks: pops, flips, shove-its, grabs, manuals, catches and bails (src/tricks.ts).
   if (!onFoot) {
     c0grab = trk.grab ? (c.grabL && !c.grabR ? 'L' : 'R') : '';
-    tin.grabL = !wingsOpen && c.grabL; tin.grabR = !wingsOpen && (c.grabR || (c.space && !flight.grounded));   // top-corner GRAB buttons (U / O, LB / RB); holding Space in the air grabs with the back hand
+    const hl = c.grabL, hr = c.grabR || (c.space && !flight.grounded);   // physical hands; the trick system wants front / back hand
+    tin.grabL = !wingsOpen && (settings.goofy ? hr : hl); tin.grabR = !wingsOpen && (settings.goofy ? hl : hr);   // top-corner GRAB buttons (U / O, LB / RB); holding Space in the air grabs with the back hand
     for (const e of stepTricks(trk, wingsOpen ? { nose: { x: 0, y: 0 }, tail: { x: 0, y: 0 } } : tin, flight.grounded, dt)) {
       if (e.kind === 'pop') { if (grind) endGrind(true); jump(flight, 7.5 + 5.5 * e.power); bus.emit('spectrum', 'updraft'); }
       else if (e.kind === 'land') { game.trick(e.name.toUpperCase(), e.points, 2); if (Math.round(Math.abs(trk.lastSpin) / Math.PI) % 2) fakie = !fakie; }
@@ -840,7 +848,7 @@ function render() {
   }
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
     grounded: onFoot ? !footGlide : flight.grounded || !wingsOpen, speed: speedOf(flight), dust, boost: boosting,
-    trickFlip: onFoot ? 0 : trk.flip, trickShuv: onFoot ? 0 : trk.shuv, spin: onFoot ? 0 : trk.spin + (fakie ? Math.PI : 0), manual: onFoot ? 0 : trk.manual, feetUp: !onFoot && trk.phase === 'air' && !trk.caught, tweak: onFoot ? undefined : trk.tweak, slide: !onFoot && sliding && flight.grounded, grab: onFoot ? '' : trk.grab, grabHand: c0grab, bail: bailT > 0, grind2: !!grind,
+    trickFlip: onFoot ? 0 : trk.flip, trickShuv: onFoot ? 0 : trk.shuv, spin: onFoot ? 0 : trk.spin * (settings.goofy ? -1 : 1) + (fakie ? Math.PI : 0), goofy: settings.goofy, manual: onFoot ? 0 : trk.manual, feetUp: !onFoot && trk.phase === 'air' && !trk.caught, tweak: onFoot ? undefined : trk.tweak, slide: !onFoot && sliding && flight.grounded, grab: onFoot ? '' : trk.grab, grabHand: c0grab, bail: bailT > 0, grind2: !!grind,
     feet: onFoot ? undefined : { nose: lastTin.nose, tail: lastTin.tail, phase: trk.phase, popStick: trk.popStick, airT: trk.airT, caught: trk.caught, caughtL: trk.caughtL, caughtR: trk.caughtR, strength: trk.strength },
     foot: onFoot && !footGlide, boardAir: !onFoot && !flight.grounded && !wingsOpen, tuck: !onFoot && tuckNow, phase: foot.phase, stride: Math.min(1, Math.abs(foot.sp) / JOG) * (flight.grounded ? 1 : 0.4), air: onFoot && !footGlide && !flight.grounded }, rdt, spectrum.toRGB());
 
@@ -856,7 +864,7 @@ function render() {
   camYaw = flight.yaw - dYaw;
   const holdYaw = !onFoot && !flight.grounded && !wingsOpen;   // Skater XL: the camera doesn't turn in the air
   if (!holdYaw) camYaw += dYaw * (1 - Math.exp(-(2.6 + 1.4 * skateK) * rdt));   // slow follow
-  if (SIDE) camYaw = flight.yaw - Math.PI / 2;
+  if (SIDE) camYaw = flight.yaw + (/toeside/.test(location.hash) ? Math.PI / 2 : -Math.PI / 2);   // #toeside: from the front of the rider
   // The camera lives in the slope's own frame: back along the surface and up off it, so a 60 degree pitch still reads as a chase view
   // (a camera set level behind the rider ends up inside the hill, or high above him looking straight down).
   {

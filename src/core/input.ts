@@ -11,6 +11,8 @@ export interface Controls {
   grabL: boolean; grabR: boolean; turn: number;
 }
 
+import { settings, onSettings } from './settings';
+
 const SIZE = 150, KNOB = 64, R = 48; // px
 
 export function createInput() {
@@ -21,7 +23,7 @@ export function createInput() {
 
   let sx = 0, sy = 0;           // left stick deflection -1..1 (y: down positive)
   let rx = 0, ry = 0, tapHopP = false, tapDoubleP = false, lastTapR = 0;   // right stick
-  let flareHeld = false, grabLHeld = false, grabRHeld = false;
+  let flareHeld = false, grabLHeld = false, grabRHeld = false, padHeld = 0, padTurn = 0, tiltTurn = 0;
   let stickRead = () => {};
 
   const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -63,7 +65,7 @@ export function createInput() {
         if (e.pointerId !== st.id) return; st.id = -1;
         const tap = performance.now() - st.down < 220 && st.max < 14;
         st.x = st.y = 0; knob.style.transform = ''; home();
-        if (tap && side === 'right') { const now = performance.now(); if (now - lastTapR < 350) { tapDoubleP = true; lastTapR = 0; } else { tapHopP = true; lastTapR = now; } }
+        if (tap) { const now = performance.now(); if (now - lastTapR < 350) { tapDoubleP = true; lastTapR = 0; } else { tapHopP = true; lastTapR = now; } }
       };
       zone.addEventListener('pointerup', up); zone.addEventListener('pointercancel', up);
       return st;
@@ -87,8 +89,27 @@ export function createInput() {
     btn('BOOST', `right:calc(104px + env(safe-area-inset-right));top:calc(56px + env(safe-area-inset-top))`, 58, '255,214,140', () => { boostP = true; });
     interactLabel = btn('OFF BOARD', `left:calc(104px + env(safe-area-inset-left));top:calc(56px + env(safe-area-inset-top))`, 58, '244,239,224', () => { interactP = true; });
     interactLabel.style.fontSize = '9px';
+    // Turning (a pad's triggers): two TURN pads between the sticks, or tilting the phone like a wheel (picked in the menu).
+    const padL = btn('◀', 'left:calc(50% - 96px);bottom:calc(22px + env(safe-area-inset-bottom))', 84, '232,181,102', () => { padHeld = -1; }, () => { if (padHeld < 0) padHeld = 0; });
+    const padR = btn('▶', 'left:calc(50% + 12px);bottom:calc(22px + env(safe-area-inset-bottom))', 84, '232,181,102', () => { padHeld = 1; }, () => { if (padHeld > 0) padHeld = 0; });
+    padL.style.fontSize = padR.style.fontSize = '26px';
+    const showPads = () => { const on = settings.steer === 'pads'; padL.style.display = padR.style.display = on ? 'flex' : 'none'; if (!on) padHeld = 0; };
+    showPads(); onSettings(showPads);
+    addEventListener('deviceorientation', (e) => {
+      // Landscape: the wheel tilt is the device's beta (portrait front-back axis); its sign flips with the side the phone is turned to.
+      const ang = (screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0) as number;
+      const a = ang === 90 ? (e.beta ?? 0) : ang === 270 || ang === -90 ? -(e.beta ?? 0) : (e.gamma ?? 0);
+      const dz = 4, full = 24, m = Math.max(0, Math.abs(a) - dz) / (full - dz);
+      tiltTurn = Math.sign(a) * Math.min(1, m);
+    });
   }
 
+  const touchTurn = () => {
+    if (!touch) return 0;
+    if (settings.steer === 'tilt') return tiltTurn;
+    padTurn += Math.max(-0.12, Math.min(0.12, padHeld - padTurn));   // ramps to full in about 8 steps, like a trigger squeezed
+    return padTurn;
+  };
   const read = (): Controls => {
     stickRead();
     // Keys ramp to full over ~3 steps (about 50 ms) so a key press reads as a flick with a real speed, not an instant jump.
@@ -121,7 +142,7 @@ export function createInput() {
     const boost = boostP || !!gp?.buttons[1]?.pressed && !wasPadB; wasPadB = !!gp?.buttons[1]?.pressed; boostP = false;
     return { pitch, roll, flare, space: keys.has('Space') || flareHeld || !!gp?.buttons[0]?.pressed, shift: keys.has('ShiftLeft') || keys.has('ShiftRight') || (!!gp && Math.hypot(gp.axes[0], gp.axes[1]) > 0.85), interact, boost, flareDouble, left, right, tapHop,
       grabL: grabLHeld || keys.has('KeyU') || !!gp?.buttons[4]?.pressed, grabR: grabRHeld || keys.has('KeyO') || !!gp?.buttons[5]?.pressed,
-      turn: (gp ? (gp.buttons[7]?.value ?? 0) - (gp.buttons[6]?.value ?? 0) : 0) + (keys.has('KeyR') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0) };
+      turn: Math.max(-1, Math.min(1, (gp ? (gp.buttons[7]?.value ?? 0) - (gp.buttons[6]?.value ?? 0) : 0) + (keys.has('KeyR') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0) + touchTurn())) };
   };
   let wasPad = false, wasPadB = false, prevFlare = false, lastRise = 0;
   const kb = { lx: 0, ly: 0, rx: 0, ry: 0 };
