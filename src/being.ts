@@ -19,7 +19,7 @@ export interface BeingState {
   speed: number;
   foot?: boolean; phase?: number; stride?: number; air?: boolean; // on foot: running pose
   boardAir?: boolean; tuck?: boolean; // on the board: off the ground without wings; tucked for speed
-  trickFlip?: number; trickShuv?: number; spin?: number; manual?: number; feetUp?: boolean; tweak?: { pitch: number; roll: number; shifty: number }; slide?: boolean; grab?: string; bail?: boolean; // board tricks (src/tricks.ts)
+  grabHand?: string; trickFlip?: number; trickShuv?: number; spin?: number; manual?: number; feetUp?: boolean; tweak?: { pitch: number; roll: number; shifty: number }; slide?: boolean; grab?: string; bail?: boolean; // board tricks (src/tricks.ts)
   dust?: number; boost?: boolean; // ghillie stardust charge 0..1 and whether it is being spent
 }
 
@@ -453,7 +453,7 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     const e = Math.hypot(p.x / rx, p.z / rz);
     if (e < 1) { const k = 1 / (e || 1e-6); p.x *= k; p.z = (e < 1e-6 ? rz : p.z * k); }
   };
-  const scarf = new Cloth(scene, scarfMat, 3, 20, 0.12, 0.3, [V3(-0.09, 1.5, 0.18), V3(0, 1.5, 0.2), V3(0.09, 1.5, 0.18)],
+  const scarf = new Cloth(scene, scarfMat, 3, 11, 0.12, 0.28, [V3(-0.09, 1.5, 0.18), V3(0, 1.5, 0.2), V3(0.09, 1.5, 0.18)],
     (p) => pushOut(p, -0.2, 1.7, 0.42, 0.32), 8, 2.6);
   scarf.mesh.visible = false;
 
@@ -508,6 +508,8 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     scarf.mesh.visible = true;
     scn.traverse((o) => { const n = o.name;
       if (/thigh\.?L$/i.test(n)) legs.L.a = o; else if (/shin\.?L$/i.test(n)) legs.L.b = o; else if (/foot\.?L$/i.test(n)) legs.L.c = o;
+      else if (/upper_?arm\.?L$/i.test(n)) arms.L.a = o; else if (/forearm\.?L$/i.test(n)) arms.L.b = o; else if (/hand\.?L$/i.test(n)) arms.L.c = o;
+      else if (/upper_?arm\.?R$/i.test(n)) arms.R.a = o; else if (/forearm\.?R$/i.test(n)) arms.R.b = o; else if (/hand\.?R$/i.test(n)) arms.R.c = o;
       else if (/thigh\.?R$/i.test(n)) legs.R.a = o; else if (/shin\.?R$/i.test(n)) legs.R.b = o; else if (/foot\.?R$/i.test(n)) legs.R.c = o; });
     // Real skateboarding mocap (CMU subject 134), retargeted offline by scripts/retarget-cmu.mjs.
     return fetch(skateClipsUrl).then((r) => r.json()).then((data: SkateClips) => {
@@ -528,6 +530,7 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
   let mocap = false;
   type Leg = { a: THREE.Object3D | null; b: THREE.Object3D | null; c: THREE.Object3D | null };
   const legs: { L: Leg; R: Leg } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
+  const arms: { L: Leg; R: Leg } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
   let wasBoardAir = false;
   let t = 0, prone = 0, stance = 0, boardK = 0, boostK = 0, airT = 0, wasAir = false, oneShot = '', oneShotT = 0;
   const lastPos = new THREE.Vector3(), air = new THREE.Vector3(), tmp = new THREE.Vector3(), side = new THREE.Vector3();
@@ -563,6 +566,23 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     rotateWorld(leg.a, ib.clone().sub(ia), ik.clone().sub(ia));
     leg.b.getWorldPosition(ib); leg.c.getWorldPosition(ic);
     rotateWorld(leg.b, ic.clone().sub(ib), it.clone().sub(ib));
+  }
+
+  /** Reach a hand to a point on the board (grabs): same two-bone solve as the legs, the elbow keeps its animated bend plane. */
+  function reachIK(arm: Leg, grab: string) {
+    if (!arm.a || !arm.b || !arm.c) return;
+    arm.c.getWorldPosition(ic); iv.copy(ic); board.worldToLocal(iv);
+    const z = grab === 'Nosegrab' ? -1.0 : grab === 'Tailgrab' ? 1.0 : arm === arms.L ? -0.3 : 0.3;
+    it.set(Math.sign(iv.x || 1) * 0.42, DECK_TOP + 0.06, z); board.localToWorld(it);
+    arm.a.getWorldPosition(ia); arm.b.getWorldPosition(ib);
+    const la = ia.distanceTo(ib), lb = ib.distanceTo(ic);
+    const dv = iv.copy(it).sub(ia), d = Math.min(la + lb - 1e-3, Math.max(1e-3, dv.length())); dv.normalize();
+    const pole = iw.copy(ib).sub(ia); pole.addScaledVector(dv, -pole.dot(dv)); if (pole.lengthSq() < 1e-8) pole.set(0, 1, 0); pole.normalize();
+    const cosA = (la * la + d * d - lb * lb) / (2 * la * d), sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+    ik.copy(ia).addScaledVector(dv, la * cosA).addScaledVector(pole, la * sinA);
+    rotateWorld(arm.a, ib.clone().sub(ia), ik.clone().sub(ia));
+    arm.b.getWorldPosition(ib); arm.c.getWorldPosition(ic);
+    rotateWorld(arm.b, ic.clone().sub(ib), it.clone().sub(ib));
   }
 
   function update(s: BeingState, dt: number, rgb: [number, number, number]) {
@@ -632,6 +652,7 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
       const pushing = oneShot === 'Skate_Start', hover = s.feetUp ? 0.55 : 0;
       footIK(legs.L, -0.62, 1, hover);
       if (!pushing) footIK(legs.R, 0.62, 1, hover);
+      if (s.grab && s.grabHand) reachIK(s.grabHand === 'L' ? arms.L : arms.R, s.grab);   // the grabbing hand goes to the board
     }
 
     // Stardust: lit tips = charge; boosting makes them blaze and flutter.

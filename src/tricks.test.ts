@@ -60,13 +60,24 @@ describe('dual-stick tricks', () => {
     const st = newTricks(), ev: TrickEvent[] = [];
     for (let i = 0; i < 10; i++) ev.push(...stepTricks(st, S(0, 0, 0, 1), true, dt));
     ev.push(...stepTricks(st, idle, true, dt));
-    for (let i = 0; i < 50; i++) ev.push(...stepTricks(st, { ...idle, grab: i > 15 }, false, dt));
+    for (let i = 0; i < 50; i++) ev.push(...stepTricks(st, { ...idle, grabR: i > 15 }, false, dt));
     ev.push(...stepTricks(st, idle, true, dt));
     expect(landed(ev)).toBe('Indy');
   });
   it('a whip across in one frame is a double flip', () => {
     const { ev } = play([[10, S(0, 0, 0, 1), true], [1, idle, true], [1, idle, false], [1, S(-1, 0, 0, 0), false], [90, idle, false], [1, idle, true]]);
     expect(landed(ev)).toBe('Double Kickflip');
+  });
+  it('front hand plain = melon; with the nose tweaked up (both sticks down) = nosegrab', () => {
+    const run = (inp: (i: number) => TrickInput) => { const st = newTricks(), ev: TrickEvent[] = [];
+      for (let i = 0; i < 10; i++) ev.push(...stepTricks(st, S(0, 0, 0, 1), true, dt)); ev.push(...stepTricks(st, idle, true, dt));
+      for (let i = 0; i < 50; i++) ev.push(...stepTricks(st, inp(i), false, dt)); ev.push(...stepTricks(st, idle, true, dt)); return landed(ev); };
+    expect(run((i) => ({ ...idle, grabL: i > 15 }))).toBe('Melon');
+    expect(run((i) => (i > 12 ? { ...S(0, 0.3, 0, 0.3), grabL: i > 20 } : idle))).toBe('Nosegrab');
+  });
+  it('triggers spin the body in the air', () => {
+    const { ev } = play([[10, S(0, 0, 0, 1), true], [1, idle, true], [27, { ...idle, turn: -1 }, false], [40, idle, false], [1, idle, true]]);
+    expect(landed(ev)).toMatch(/^BS 180 /);
   });
   it('helpers', () => {
     expect(trickName(1, 2, 0, false, '')).toBe('360 Flip');

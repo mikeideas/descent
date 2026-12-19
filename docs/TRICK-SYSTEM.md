@@ -1,4 +1,4 @@
-# Dual-stick trick system (v0.9.0, 2026-12-19)
+# Dual-stick trick system (v0.11.0, 2026-12-19)
 
 Each thumb stick is one foot on the board, the scheme Skater XL made standard and that other skate games copy. This is original code (`src/tricks.ts`, tests in `src/tricks.test.ts`), built from a public study of how that game plays. Below: the spec as implemented, the controls on each device, and what is not in yet.
 
@@ -6,13 +6,29 @@ Each thumb stick is one foot on the board, the scheme Skater XL made standard an
 
 | Action | Phone | Keyboard | Gamepad |
 | --- | --- | --- | --- |
-| Left foot (nose, regular stance) | left stick (anywhere in the left half) | W A S D | left stick |
-| Right foot (tail) | right stick (anywhere in the right half) | I J K L | right stick |
-| Easy ollie | tap the right stick, or the OLLIE button | Space | A |
-| Grab (in the air) | hold the OLLIE button | hold Space | hold A |
-| Squirrel suit | double tap the right stick or OLLIE button | double tap Space, or hold Shift | double tap A |
-| Boost (stardust) | BOOST button, or a quick tap on the left stick | B | B |
-| Get off / back on the board | GET OFF button | E | X |
+| Left foot (nose, regular stance) | left thumb stick, resting low in the bottom-left corner (follows your thumb in the left half) | W A S D | left stick |
+| Right foot (tail) | right thumb stick, low in the bottom-right corner | I J K L | right stick |
+| Grab, front hand | GRAB, top-left | U | LB |
+| Grab, back hand | GRAB, top-right | O (or hold Space in the air) | RB |
+| Turn / spin (the triggers) | both sticks the same way sideways | Q / R | LT / RT |
+| Easy ollie | tap the right stick | Space | A |
+| Squirrel suit | double tap the right stick | double tap Space, or hold Shift | double tap A |
+| Boost (stardust) | BOOST, beside the right grab | B | B |
+| Off board / call the board back | OFF BOARD, beside the left grab | E | X |
+
+## Camera
+
+The skate camera follows Skater XL's gameplay camera, as seen in its gameplay screenshots. It sits close behind the line of travel at about knee-to-hip height with a wide lens, so the skater fills most of the frame and the board sits near the bottom. It holds its heading in the air and turns after the landing. Flying (wings or the foot glide) eases out to the high chase view.
+
+## Grinds and slides (src/rails.ts)
+
+Rails on posts and concrete ledges sit along the run, about every 260 m, on stretches where the ground runs straight under them. As in Skater XL there is no grind button: come down onto one and the trick is read from the board's angle to it and the sticks:
+- **Board along the rail:** 50-50; tail stick down = 5-0; nose stick up = nosegrind.
+- **Board 12 to 55 degrees off:** nose stick up = crooked; tail stick down = smith; otherwise feeble.
+- **Board across it (spin about 90 degrees in the air first):** boardslide on a rail, lipslide on a ledge.
+- **Front or backside:** the side the board is turned to.
+- **Points:** they grow with the time on the rail.
+- **Getting off:** pop out with the usual ollie gesture, or roll off the end. A flip or shove-it into the rail scores as it locks on; landing on a rail uncaught is a bail.
 
 ## How each move works
 
@@ -35,7 +51,7 @@ Each thumb stick is one foot on the board, the scheme Skater XL made standard an
 
 ## Not in yet (next)
 
-- Grinds and slides: there are no rails or ledges in the world yet. The research for them is below.
+- Grind balance and lean, stalls, and pop-out direction (the triggers in Skater XL).
 - Goofy stance switch and switch riding. The mocap is regular; fakie is drawn by turning the rider.
 - Late flips, primo, foot-off and no-comply (stick clicks).
 - Proper board-flip animation on the body (the rider's legs tuck and the feet hover over the spinning board; there is no hand-authored flick).

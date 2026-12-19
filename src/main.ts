@@ -18,7 +18,9 @@ import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './car
 import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
 import { createGame, createOrbs } from './game';
 import { createMotes } from './motes';
-import { newTricks, stepTricks, startAir, leanInput, type TrickInput } from './tricks';
+import { newTricks, stepTricks, startAir, leanInput, trickName, trickPoints, type TrickInput } from './tricks';
+import { makeRails, nearRail, grindName, SNAP, type Rail } from './rails';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeBoard } from './board';
 import { terrainMaterial, rockMaterial, groundColour, createGroundTiles, boulderGeometry, spireGeometry, coniferGeometry, coniferMaterial, createWaveLips, lipPoint, LIP_END } from './ground';
 import { uniform, pass, uv, vec2, float } from 'three/tsl';
@@ -249,6 +251,33 @@ scene.add(skyDome);
   mesh.count = n; scene.add(mesh);
 }
 
+
+// Rails and ledges (src/rails.ts): steel round rails on posts, and concrete ledges, laid along the line. Grind them by landing on them.
+const rails = makeRails();
+{
+  const railParts: THREE.BufferGeometry[] = [], ledgeParts: THREE.BufferGeometry[] = [];
+  const up = new THREE.Vector3(0, 1, 0), q = new THREE.Quaternion(), m = new THREE.Matrix4(), dirV = new THREE.Vector3();
+  for (const r of rails) {
+    dirV.set(r.dx, r.dy, r.dz);
+    const mid = new THREE.Vector3((r.ax + r.bx) / 2, (r.ay + r.by) / 2, (r.az + r.bz) / 2);
+    if (r.ledge) {
+      const g = new THREE.BoxGeometry(1.7, 3, r.len); g.translate(0, -1.5, 0);   // top face on the grind line, sinking into the ground
+      q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dirV); m.compose(mid, q, new THREE.Vector3(1, 1, 1)); g.applyMatrix4(m); ledgeParts.push(g);
+    } else {
+      const g = new THREE.CylinderGeometry(0.13, 0.13, r.len, 10); q.setFromUnitVectors(up, dirV); m.compose(mid, q, new THREE.Vector3(1, 1, 1)); g.applyMatrix4(m); railParts.push(g);
+      for (let s2 = 2; s2 < r.len - 1; s2 += 9) {
+        const px = r.ax + r.dx * s2, pz = r.az + r.dz * s2, top = r.ay + r.dy * s2, gy = heightAt(px, pz);
+        const post = new THREE.CylinderGeometry(0.09, 0.09, top - gy + 0.4, 8); post.translate(px, (top + gy - 0.4) / 2, pz); railParts.push(post);
+      }
+    }
+  }
+  const metal = new THREE.MeshStandardMaterial({ color: 0xb9bcc0, metalness: 0.9, roughness: 0.3 });
+  if (railParts.length) { const rm = new THREE.Mesh(mergeGeometries(railParts), metal); rm.castShadow = rm.receiveShadow = true; scene.add(rm); }
+  if (ledgeParts.length) { const lm = new THREE.Mesh(mergeGeometries(ledgeParts), new THREE.MeshStandardMaterial({ color: 0xa9a49a, roughness: 0.85 })); lm.castShadow = lm.receiveShadow = true; scene.add(lm); }
+}
+let grind: { r: Rail; s: number; dir: number; speed: number; t: number; name: string } | null = null;
+/** Rails near z (rails run every 260 m from z = -700). */
+const railsNear = (z: number) => rails.filter((r) => z <= r.az + 2 && z >= r.bz - 2);   // ~45 rails: a scan is cheap
 
 // Light orbs: trails that follow the channel, and arcs over every kicker that reward staying airborne.
 const orbPositions: [number, number, number][] = [];
@@ -524,6 +553,7 @@ const brd = { x: 0, y: 0, z: 0, yaw: 0, sp: 0 };
 const BOARD_REACH = 11;
 const BOOST_T = 1.1, BOOST_ACC = 42; // seconds, units/s² of surge
 const trk = newTricks();
+let c0grab = '';   // which hand is grabbing ('L' front, 'R' back) for the rider's arm reach
 let fakie = false, manualT = 0, sliding = false, bailT = 0;
 let airHold = 0, wingsOpen = false, wingsLatch = false, glideLatch = false, barrelT = 0; // wings open only after holding the button in the air; the ground and the fall are the default
 
@@ -547,6 +577,42 @@ function pump() {
   const local = (heightAt(flight.x + dx * 2, flight.z + dz * 2) - heightAt(flight.x - dx * 2, flight.z - dz * 2)) / 4;
   const broad = (baseHeightAt(flight.x + dx * 25, flight.z + dz * 25) - baseHeightAt(flight.x - dx * 25, flight.z - dz * 25)) / 50;
   const k = Math.min(1.08, (sp + (local < broad - 0.08 ? 8 : 2)) / sp); flight.vx *= k; flight.vz *= k;
+}
+/** Coming down onto a rail or ledge: lock on. The grind is read from the board's angle to the rail and the sticks (src/rails.ts). */
+function tryLockRail() {
+  if (grind) return;
+  for (const r of railsNear(flight.z)) {
+    const n = nearRail(r, flight.x, flight.z); if (!n || n.dist > SNAP) continue;
+    const board = flight.y - RIDE_HEIGHT;
+    if (board > n.y + 0.9 || board < n.y - 1.4) continue;
+    if (trk.phase === 'air' && !trk.caught) { game.bail('not caught'); bailT = 1; flight.vx *= 0.35; flight.vz *= 0.35; trk.phase = 'ride'; return; }
+    if (trk.phase === 'air' && (Math.round(trk.flipTarget) || Math.round(trk.shuvTarget))) game.trick(trickName(trk.flipTarget, trk.shuvTarget, 0, trk.nollie, trk.grab).toUpperCase() + ' IN', trickPoints(trk), 2);
+    const along = flight.vx * r.dx + flight.vy * r.dy + flight.vz * r.dz, dir = along >= 0 ? 1 : -1;
+    const railYaw = Math.atan2(-r.dx * dir, -r.dz * dir), boardYaw = flight.yaw + trk.spin;
+    trk.phase = 'ride'; trk.spin = Math.atan2(Math.sin(boardYaw - railYaw), Math.cos(boardYaw - railYaw)); trk.flip = trk.flipTarget = trk.shuv = trk.shuvTarget = 0;
+    flight.yaw = railYaw;
+    grind = { r, s: n.s, dir, speed: Math.max(10, Math.abs(along)), t: 0, name: '' };
+    flight.grounded = true; flight.air = 0;
+    return;
+  }
+}
+/** Ride the rail: gravity along it, a little friction; pop out with the sticks, or roll off the end. */
+function stepGrind(c: ReturnType<typeof read>, tin: TrickInput, dt: number) {
+  const g = grind!, r = g.r;
+  g.t += dt; g.name = grindName(trk.spin, c.left, c.right, r.ledge);
+  g.speed = Math.max(4, g.speed + (-9.8 * r.dy * g.dir - 0.6) * dt);
+  g.s += g.dir * g.speed * dt;
+  const x = r.ax + r.dx * g.s, y = r.ay + r.dy * g.s, z = r.az + r.dz * g.s;
+  flight.x = x; flight.y = y + RIDE_HEIGHT; flight.z = z;
+  flight.vx = r.dx * g.dir * g.speed; flight.vy = r.dy * g.dir * g.speed; flight.vz = r.dz * g.dir * g.speed;
+  flight.grounded = true; wingsOpen = false; sliding = false; void tin;
+  if (g.s < 0 || g.s > r.len) endGrind(false);
+}
+function endGrind(popped: boolean) {
+  const g = grind!; grind = null;
+  if (g.t > 0.25) game.trick(g.name.toUpperCase(), Math.round(120 + 260 * g.t), 3);
+  const half = Math.round(trk.spin / Math.PI); if (Math.abs(half) % 2) fakie = !fakie; trk.spin = 0;   // leave straight (or fakie)
+  if (!popped) { flight.grounded = false; flight.air = 0.2; startAir(trk); }
 }
 function landedOnBack() {
   const sp = Math.hypot(flight.vx, flight.vz); if (sp < 1) return;
@@ -608,7 +674,7 @@ function collide(f: typeof flight) {
 function step(dt: number) {
   if (portrait() || STILL) return;
   const c = read();
-  const tin: TrickInput = { nose: c.left, tail: c.right };      // regular stance: left foot on the nose, right foot on the tail
+  const tin: TrickInput = { nose: c.left, tail: c.right, turn: c.turn };      // regular stance: left foot on the nose, right foot on the tail
   if (AUTO && !onFoot) { // test autopilot (#auto): follows the channel so screenshots and demo captures show real riding
     const tx = pathX(flight.z - 70), want = Math.atan2(-(tx - flight.x), 70), err = Math.atan2(Math.sin(want - flight.yaw), Math.cos(want - flight.yaw));
     c.roll = Math.max(-1, Math.min(1, -err * 2.2));
@@ -662,9 +728,10 @@ function step(dt: number) {
     brd.x += dx * brd.sp * dt; brd.z += dz * brd.sp * dt; brd.y += (heightAt(brd.x, brd.z) - brd.y) * Math.min(1, 12 * dt); dropRig.roll(brd.sp * dt);
     dropBoard.position.set(brd.x, brd.y, brd.z); dropBoard.rotation.set(Math.atan(sa), brd.yaw, 0);
     const near = Math.hypot(flight.x - brd.x, flight.z - brd.z) < BOARD_REACH;
-    read.setLabel(near ? 'BOARD' : 'BOARD');
-  } else read.setLabel('GET OFF');
-  if (!onFoot) {
+    read.setLabel(near ? 'ON BOARD' : 'CALL BOARD');
+  } else read.setLabel('OFF BOARD');
+  if (!onFoot && grind) stepGrind(c, tin, dt);
+  else if (!onFoot) {
   if (flight.grounded) {
     wingsOpen = false; airHold = 0; wingsLatch = false;
     // carve: lean with both sticks the same way (or one alone); sticks opposite ways = powerslide (brake)
@@ -678,16 +745,18 @@ function step(dt: number) {
     wingsOpen = wingsLatch || airHold > 0.25;         // or hold Shift
     stepFlight(flight, wingsOpen ? -c.pitch : 0, wingsOpen ? c.roll : 0, false, dt, wingsOpen);   // without wings the sticks are feet, not steering
     if (!wingsOpen) fallAssist(flight, heightAt, dt);   // a hop is a hop: snap back down unless you open the wings
-    if (tryLand(flight, heightAt)) landedOnBack();
+    if (!wingsOpen && flight.vy < 3) tryLockRail();
+    if (!grind && tryLand(flight, heightAt)) landedOnBack();
     const rock = heightAt(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
     if (flight.y < rock) flight.y = rock;
   }
   }
   // Foot-stick tricks: pops, flips, shove-its, grabs, manuals, catches and bails (src/tricks.ts).
   if (!onFoot) {
-    tin.grab = !wingsOpen && c.space && !flight.grounded;          // hold HOP / Space / pad A in the air to grab
+    c0grab = trk.grab ? (c.grabL && !c.grabR ? 'L' : 'R') : '';
+    tin.grabL = !wingsOpen && c.grabL; tin.grabR = !wingsOpen && (c.grabR || (c.space && !flight.grounded));   // top-corner GRAB buttons (U / O, LB / RB); holding Space in the air grabs with the back hand
     for (const e of stepTricks(trk, wingsOpen ? { nose: { x: 0, y: 0 }, tail: { x: 0, y: 0 } } : tin, flight.grounded, dt)) {
-      if (e.kind === 'pop') { jump(flight, 7.5 + 5.5 * e.power); bus.emit('spectrum', 'updraft'); }
+      if (e.kind === 'pop') { if (grind) endGrind(true); jump(flight, 7.5 + 5.5 * e.power); bus.emit('spectrum', 'updraft'); }
       else if (e.kind === 'land') { game.trick(e.name.toUpperCase(), e.points, 2); if (Math.round(Math.abs(trk.lastSpin) / Math.PI) % 2) fakie = !fakie; }
       else if (e.kind === 'pump') pump();
       else if (e.kind === 'bail') { game.bail(e.why); bailT = 1.0; flight.vx *= 0.35; flight.vz *= 0.35; }
@@ -732,7 +801,7 @@ let progress = 0;
 const hud = createHud(() => `${backend} ${tier} ${onFoot ? (footGlide ? 'glide' : 'foot') : flight.grounded ? 'ride' : wingsOpen ? 'wings' : 'fall'}${boostT > 0 ? ' BOOST' : ''} dust ${dust.toFixed(2)} spd ${Math.round(speedOf(flight))} alt ${Math.round(flight.y)} p ${progress.toFixed(2)}`);
 let frames = 0, acc = 0, lastT = performance.now();
 const tmp = new THREE.Vector3();
-let camYaw = 0; // the camera follows the heading with lag, so turning swings the figure across the frame instead of orbiting the view
+let camYaw = 0, skateK = 1; // the camera follows the heading with lag, so turning swings the figure across the frame instead of orbiting the view
 let prevRender = performance.now();
 function render() {
   const nowR = performance.now(); const rdt = Math.min(0.05, (nowR - prevRender) / 1000); prevRender = nowR;
@@ -762,16 +831,21 @@ function render() {
   }
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
     grounded: onFoot ? !footGlide : flight.grounded || !wingsOpen, speed: speedOf(flight), dust, boost: boosting,
-    trickFlip: onFoot ? 0 : trk.flip, trickShuv: onFoot ? 0 : trk.shuv, spin: onFoot ? 0 : trk.spin + (fakie ? Math.PI : 0), manual: onFoot ? 0 : trk.manual, feetUp: !onFoot && trk.phase === 'air' && !trk.caught, tweak: onFoot ? undefined : trk.tweak, slide: !onFoot && sliding && flight.grounded, grab: onFoot ? '' : trk.grab, bail: bailT > 0,
+    trickFlip: onFoot ? 0 : trk.flip, trickShuv: onFoot ? 0 : trk.shuv, spin: onFoot ? 0 : trk.spin + (fakie ? Math.PI : 0), manual: onFoot ? 0 : trk.manual, feetUp: !onFoot && trk.phase === 'air' && !trk.caught, tweak: onFoot ? undefined : trk.tweak, slide: !onFoot && sliding && flight.grounded, grab: onFoot ? '' : trk.grab, grabHand: c0grab, bail: bailT > 0,
     foot: onFoot && !footGlide, boardAir: !onFoot && !flight.grounded && !wingsOpen, tuck: !onFoot && tuckNow, phase: foot.phase, stride: Math.min(1, Math.abs(foot.sp) / JOG) * (flight.grounded ? 1 : 0.4), air: onFoot && !footGlide && !flight.grounded }, rdt, spectrum.toRGB());
 
   // Camera: close behind the rider (runner-game framing: the character fills about half the frame height),
   // and never below the snow: the line from the rider to the camera is kept above the terrain, rising instantly and settling slowly.
-  const back = 8, up = 3.4;
+  // Skate camera (after Skater XL's follow cam, from gameplay screenshots): close behind the line of travel at about knee-to-hip height,
+  // wide lens, the skater filling most of the frame with the board near the bottom; it holds its heading in the air and turns after the landing.
+  // Flying (wings or the foot glide) eases back out to the high chase view.
+  skateK += ((wingsOpen || footGlide ? 0 : 1) - skateK) * Math.min(1, 3 * rdt);
+  const back = 8 + (6.2 - 8) * skateK, up = 3.4 + (1.0 - 3.4) * skateK;
   let dYaw = Math.atan2(Math.sin(flight.yaw - camYaw), Math.cos(flight.yaw - camYaw));
   dYaw = Math.max(-0.9, Math.min(1.1, dYaw));            // never lose sight of the figure
   camYaw = flight.yaw - dYaw;
-  camYaw += dYaw * (1 - Math.exp(-2.6 * rdt));           // slow follow, Journey-style
+  const holdYaw = !onFoot && !flight.grounded && !wingsOpen;   // Skater XL: the camera doesn't turn in the air
+  if (!holdYaw) camYaw += dYaw * (1 - Math.exp(-(2.6 + 1.4 * skateK) * rdt));   // slow follow
   if (SIDE) camYaw = flight.yaw - Math.PI / 2;
   // The camera lives in the slope's own frame: back along the surface and up off it, so a 60 degree pitch still reads as a chase view
   // (a camera set level behind the rider ends up inside the hill, or high above him looking straight down).
@@ -812,8 +886,9 @@ function render() {
   camLift = need > camLift ? need : camLift + (need - camLift) * (1 - Math.exp(-3 * rdt));
   camera.position.set(cx, Math.max(cy + camLift, heightAt(cx, cz) + CAM_CLEAR), cz);
   // Aim at the rider (a little ahead of him, along the slope), never at a fixed far point; a touch below him so he sits in the upper half (phones cut off the bottom of the canvas).
-  camera.lookAt(flight.x + camF.x * 4, flight.y + camF.y * 4 - 1.6, flight.z + camF.z * 4);
-  const fov = 55 + Math.max(0, 1.8 - camera.aspect) * 18 + Math.min(30, Math.max(0, speedOf(flight) - 30) * 0.25);
+  const lookAhead = 4 - skateK, lookUp = -1.6 + 1.9 * skateK;   // skate cam aims at the skater's hips
+  camera.lookAt(flight.x + camF.x * lookAhead, flight.y + camF.y * lookAhead + lookUp, flight.z + camF.z * lookAhead);
+  const fov = 55 + 9 * skateK + Math.max(0, 1.8 - camera.aspect) * 18 + Math.min(30 - 20 * skateK, Math.max(0, speedOf(flight) - 30) * 0.25);
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * rdt); camera.updateProjectionMatrix(); }
   colossus.update(performance.now() / 1000, flight.x, flight.y, flight.z);
   skyDome.position.copy(camera.position);

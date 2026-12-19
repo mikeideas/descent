@@ -9,11 +9,13 @@ export function createHud(info: () => string) {
   el.style.cssText = 'position:fixed;left:8px;top:8px;right:8px;font:12px/1.4 ui-monospace,Menlo,monospace;color:#f4efe0;' +
     'text-shadow:0 1px 2px #000;pointer-events:none;white-space:pre-wrap;z-index:2';
   document.body.appendChild(el);
+  if (!/debug|soak/.test(location.hash)) el.style.opacity = '0';   // the fps/state line shows with #debug
 
   const btn = document.createElement('button');
   btn.style.cssText = 'position:fixed;right:8px;top:calc(8px + env(safe-area-inset-top));z-index:3;font:13px system-ui;' +
     'padding:10px 14px;border-radius:10px;border:1px solid #f4efe055;background:#0b0f0dcc;color:#f4efe0';
   document.body.appendChild(btn);
+  if (!/soak/.test(location.hash)) btn.style.display = 'none';   // dev tool: #soak shows it (the top corners belong to the grab buttons)
 
   let prev = '';
   try { prev = localStorage.getItem(KEY) ?? ''; } catch { /* storage may be blocked */ }
