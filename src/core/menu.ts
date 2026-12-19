@@ -32,10 +32,12 @@ export function createMenu(touch: boolean) {
   const title = css(document.createElement('div'), 'font:800 18px system-ui;margin-bottom:16px'); title.textContent = 'Settings';
   card.appendChild(title);
   row('STANCE', [['Regular', () => !settings.goofy, () => saveSettings({ goofy: false })], ['Goofy', () => settings.goofy, () => saveSettings({ goofy: true })]]);
-  if (touch) row('STEERING', [['Turn pads', () => settings.steer === 'pads', () => saveSettings({ steer: 'pads' })], ['Tilt phone', () => settings.steer === 'tilt', () => {
+  row('WHERE', [['Flat ground', () => settings.world === 'flat', () => { if (settings.world !== 'flat') { saveSettings({ world: 'flat' }); location.reload(); } }],
+    ['Mountain', () => settings.world === 'mountain', () => { if (settings.world !== 'mountain') { saveSettings({ world: 'mountain' }); location.reload(); } }]]);
+  if (touch) row('STEERING', [['Both sticks', () => settings.steer === 'sticks', () => saveSettings({ steer: 'sticks' })], ['+ Tilt phone', () => settings.steer === 'tilt', () => {
     saveSettings({ steer: 'tilt' });
     const DOE = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
-    DOE?.requestPermission?.().catch(() => saveSettings({ steer: 'pads' }));   // iOS asks once, from this tap
+    DOE?.requestPermission?.().catch(() => saveSettings({ steer: 'sticks' }));   // iOS asks once, from this tap
   }]]);
   const help = css(document.createElement('div'), 'font:13px/1.55 system-ui;opacity:.85;margin:4px 0 16px');
   card.appendChild(help);
@@ -49,7 +51,8 @@ export function createMenu(touch: boolean) {
       `<b>Ollie</b>: ${back} stick down, then release or flick it up. <b>Nollie</b>: ${front} stick up, then release.<br>` +
       `<b>Kickflip / heelflip</b>: as you pop, flick the ${front.toLowerCase()} stick out ${settings.goofy ? 'right / left' : 'left / right'}. <b>Shove-it</b>: scoop the ${back.toLowerCase()} stick sideways.<br>` +
       `<b>High ollie</b>: both sticks down. <b>Manual</b>: ${back} stick gently down. <b>Powerslide</b>: sticks toward or away from each other.<br>` +
-      `<b>Turn and spin</b>: ${touch ? (settings.steer === 'tilt' ? 'tilt the phone' : 'hold the turn pads') : 'LT / RT (keys Q / R)'}. The sticks never steer.<br>` +
+      `<b>Turn and spin</b>: push both sticks the same way sideways${touch ? (settings.steer === 'tilt' ? ', or tilt the phone' : '') : ' (or LT / RT, keys Q / R)'}. One stick alone just slides that foot.<br>` +
+      (settings.world === 'flat' ? `<b>Push</b>: the PUSH button${touch ? '' : ' (B, pad B)'} to pick up speed on flat ground.<br>` : '') +
       `<b>Catch</b> is automatic once the flip finishes. In the air the sticks tilt the board; <b>grab</b> with the top-corner buttons.`;
   };
   writeHelp(); onSettings(writeHelp);

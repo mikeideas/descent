@@ -1,8 +1,14 @@
-# Dual-stick trick system (v0.13.0, 2026-12-19)
+# Dual-stick trick system (v0.14.0, 2026-12-19)
 
 Each thumb stick is one foot on the board, the scheme Skater XL made standard and that other skate games copy. This is original code (`src/tricks.ts`, tests in `src/tricks.test.ts`), built from a public study of how that game plays. Below: the spec as implemented, the controls on each device, and what is not in yet.
 
 ## Controls
+
+**v0.14.0 (Michael's test: the turn pads did not work for him):**
+- **Turning is both sticks pushed the same way sideways**, on the ground and in the air (spin). The triggers and tilt also still work. One stick alone just slides that foot, and sticks pushed opposite ways are the powerslide. The turn pads are gone.
+- **Flat ground is the default world:** a level plain with the kickers, gates and rails, and ranges far off. PUSH (the old BOOST button, B, pad B) kicks you toward about 12 m/s. MENU > Where switches to the mountain (it reloads the page). Hash `#flat` / `#mountain` overrides for testing.
+
+The v0.13.0 notes below are kept for history; where they differ, the v0.14.0 notes above win.
 
 **v0.13.0 brought the controls to Skater XL's actual rules.** The changes:
 - **Each stick is the foot on its side.** The left stick is the left foot and the right stick is the right foot. It is not a fixed front/back mapping.
