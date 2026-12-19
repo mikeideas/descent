@@ -1,4 +1,4 @@
-# Dual-stick trick system (v0.11.0, 2026-12-19)
+# Dual-stick trick system (v0.12.0, 2026-12-19)
 
 Each thumb stick is one foot on the board, the scheme Skater XL made standard and that other skate games copy. This is original code (`src/tricks.ts`, tests in `src/tricks.test.ts`), built from a public study of how that game plays. Below: the spec as implemented, the controls on each device, and what is not in yet.
 
@@ -19,6 +19,17 @@ Each thumb stick is one foot on the board, the scheme Skater XL made standard an
 ## Camera
 
 The skate camera follows Skater XL's gameplay camera, as seen in its gameplay screenshots. It sits close behind the line of travel at about knee-to-hip height with a wide lens, so the skater fills most of the frame and the board sits near the bottom. It holds its heading in the air and turns after the landing. Flying (wings or the foot glide) eases out to the high chase view.
+
+## Feet (each stick moves its foot) - being.ts footTargets
+
+Studied from how Skater XL moves the feet: parameters read from the XXLMod3 mod source and from a decompile of an early-access build posted on GitHub (behaviour and numbers only; no code used).
+- **Rolling and setting up:** each foot is planted on its spot and its stick slides it about 5 cm (0.13 units) across the board and along it. The foot setting up the pop does not slide along. The feet ease toward their targets at about 10/s.
+- **Popped and released:** the sideways range jumps to about 50 cm (1.27 units). The flicking foot kicks off the toe or heel edge, following its stick, and lifts; the front foot drags toward the nose; the scooping foot sweeps with its stick. Both stay free until that foot catches.
+- **Catch:** each foot plants again on its spot as its stick returns to the middle.
+- **Caught in the air:** the feet are locked across and only slide a little along; the sticks tweak the board under them.
+- **Crouch (centre-of-mass height, metres):** riding 1.042; setup 0.79, sinking to 0.684 with pop strength (both sticks down); manual 0.95; grind 0.89; powerslide 0.94; a landing absorbs down to about 0.86.
+- **Manual angle:** 15 degrees, plus (stick past half) x 15, plus the other foot's stick x 10.
+- **Test hook:** `#still&pose=setup|flick|catch|grab` freezes a pose; add `&side` for a side view.
 
 ## Grinds and slides (src/rails.ts)
 

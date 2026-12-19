@@ -543,6 +543,7 @@ const motes = createMotes(scene);
 const read = createInput();
 const AUTO = /auto/.test(location.hash);
 const STILL = /still/.test(location.hash);
+const POSE = /pose=(\w+)/.exec(location.hash)?.[1] ?? '';
 const SIDE = /side/.test(location.hash);   // test hook: camera beside the rider instead of behind // test hook: freeze the rider (screenshots of a spot)
 let prevPitchIn = 0, prevFlare = false, prevSpace = false, tuckNow = false;
 // On foot (E): hop off the board, run, jump, sprint; E near the board gets back on.
@@ -553,6 +554,7 @@ const brd = { x: 0, y: 0, z: 0, yaw: 0, sp: 0 };
 const BOARD_REACH = 11;
 const BOOST_T = 1.1, BOOST_ACC = 42; // seconds, units/s² of surge
 const trk = newTricks();
+let lastTin: TrickInput = { nose: { x: 0, y: 0 }, tail: { x: 0, y: 0 } };   // sticks of the last step, for the rider's feet
 let c0grab = '';   // which hand is grabbing ('L' front, 'R' back) for the rider's arm reach
 let fakie = false, manualT = 0, sliding = false, bailT = 0;
 let airHold = 0, wingsOpen = false, wingsLatch = false, glideLatch = false, barrelT = 0; // wings open only after holding the button in the air; the ground and the fall are the default
@@ -672,9 +674,16 @@ function collide(f: typeof flight) {
 }
 
 function step(dt: number) {
+  if (STILL && POSE) { // test hook: #still&pose=setup|flick|catch|grab freezes a trick pose (to check the feet on screen)
+    const S = (nx: number, ny: number, tx: number, ty: number): TrickInput => ({ nose: { x: nx, y: ny }, tail: { x: tx, y: ty } });
+    Object.assign(trk, { phase: POSE === 'setup' ? 'setup' : 'air', popStick: 'tail', strength: 1, airT: 0.1, caught: POSE !== 'flick', caughtL: POSE !== 'flick', caughtR: POSE !== 'flick', flip: POSE === 'flick' ? 0.2 : 0, grab: POSE === 'grab' ? 'Indy' : '' });
+    lastTin = POSE === 'setup' ? S(0, 0.8, 0, 1) : POSE === 'flick' ? S(-1, -0.2, 0, 0) : S(0, 0, 0, 0); c0grab = POSE === 'grab' ? 'R' : '';
+    if (POSE !== 'setup') { flight.grounded = false; }
+  }
   if (portrait() || STILL) return;
   const c = read();
-  const tin: TrickInput = { nose: c.left, tail: c.right, turn: c.turn };      // regular stance: left foot on the nose, right foot on the tail
+  const tin: TrickInput = { nose: c.left, tail: c.right, turn: c.turn };
+  lastTin = tin;      // regular stance: left foot on the nose, right foot on the tail
   if (AUTO && !onFoot) { // test autopilot (#auto): follows the channel so screenshots and demo captures show real riding
     const tx = pathX(flight.z - 70), want = Math.atan2(-(tx - flight.x), 70), err = Math.atan2(Math.sin(want - flight.yaw), Math.cos(want - flight.yaw));
     c.roll = Math.max(-1, Math.min(1, -err * 2.2));
@@ -831,7 +840,8 @@ function render() {
   }
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
     grounded: onFoot ? !footGlide : flight.grounded || !wingsOpen, speed: speedOf(flight), dust, boost: boosting,
-    trickFlip: onFoot ? 0 : trk.flip, trickShuv: onFoot ? 0 : trk.shuv, spin: onFoot ? 0 : trk.spin + (fakie ? Math.PI : 0), manual: onFoot ? 0 : trk.manual, feetUp: !onFoot && trk.phase === 'air' && !trk.caught, tweak: onFoot ? undefined : trk.tweak, slide: !onFoot && sliding && flight.grounded, grab: onFoot ? '' : trk.grab, grabHand: c0grab, bail: bailT > 0,
+    trickFlip: onFoot ? 0 : trk.flip, trickShuv: onFoot ? 0 : trk.shuv, spin: onFoot ? 0 : trk.spin + (fakie ? Math.PI : 0), manual: onFoot ? 0 : trk.manual, feetUp: !onFoot && trk.phase === 'air' && !trk.caught, tweak: onFoot ? undefined : trk.tweak, slide: !onFoot && sliding && flight.grounded, grab: onFoot ? '' : trk.grab, grabHand: c0grab, bail: bailT > 0, grind2: !!grind,
+    feet: onFoot ? undefined : { nose: lastTin.nose, tail: lastTin.tail, phase: trk.phase, popStick: trk.popStick, airT: trk.airT, caught: trk.caught, caughtL: trk.caughtL, caughtR: trk.caughtR, strength: trk.strength },
     foot: onFoot && !footGlide, boardAir: !onFoot && !flight.grounded && !wingsOpen, tuck: !onFoot && tuckNow, phase: foot.phase, stride: Math.min(1, Math.abs(foot.sp) / JOG) * (flight.grounded ? 1 : 0.4), air: onFoot && !footGlide && !flight.grounded }, rdt, spectrum.toRGB());
 
   // Camera: close behind the rider (runner-game framing: the character fills about half the frame height),
@@ -839,7 +849,7 @@ function render() {
   // Skate camera (after Skater XL's follow cam, from gameplay screenshots): close behind the line of travel at about knee-to-hip height,
   // wide lens, the skater filling most of the frame with the board near the bottom; it holds its heading in the air and turns after the landing.
   // Flying (wings or the foot glide) eases back out to the high chase view.
-  skateK += ((wingsOpen || footGlide ? 0 : 1) - skateK) * Math.min(1, 3 * rdt);
+  skateK += ((wingsOpen || footGlide || SIDE ? 0 : 1) - skateK) * Math.min(1, 3 * rdt);
   const back = 8 + (6.2 - 8) * skateK, up = 3.4 + (1.0 - 3.4) * skateK;
   let dYaw = Math.atan2(Math.sin(flight.yaw - camYaw), Math.cos(flight.yaw - camYaw));
   dYaw = Math.max(-0.9, Math.min(1.1, dYaw));            // never lose sight of the figure

@@ -19,7 +19,10 @@ export interface BeingState {
   speed: number;
   foot?: boolean; phase?: number; stride?: number; air?: boolean; // on foot: running pose
   boardAir?: boolean; tuck?: boolean; // on the board: off the ground without wings; tucked for speed
-  grabHand?: string; trickFlip?: number; trickShuv?: number; spin?: number; manual?: number; feetUp?: boolean; tweak?: { pitch: number; roll: number; shifty: number }; slide?: boolean; grab?: string; bail?: boolean; // board tricks (src/tricks.ts)
+  grabHand?: string; grind2?: boolean;
+  /** Foot control (the sticks move the feet): each stick y down positive; trick phase and timings from src/tricks.ts. */
+  feet?: { nose: { x: number; y: number }; tail: { x: number; y: number }; phase: string; popStick: string; airT: number; caught: boolean; caughtL: boolean; caughtR: boolean; strength: number };
+  trickFlip?: number; trickShuv?: number; spin?: number; manual?: number; feetUp?: boolean; tweak?: { pitch: number; roll: number; shifty: number }; slide?: boolean; grab?: string; bail?: boolean; // board tricks (src/tricks.ts)
   dust?: number; boost?: boolean; // ghillie stardust charge 0..1 and whether it is being spent
 }
 
@@ -539,6 +542,61 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
 
   const fire = (name: string) => { const a = acts[name]; if (!a) return; a.reset(); a.play(); oneShot = name; oneShotT = a.getClip().duration; };
 
+  // ---- feet follow their sticks (board-local targets: z along the board, + toward the tail; x across; y up) ----
+  // After Skater XL's foot model (docs/TRICK-SYSTEM.md, "Feet"): each foot is planted on its spot and its stick slides it a little
+  // (about 5 cm, 0.13 units, across and along); the setup stick's foot never slides along. Once the board is popped and released,
+  // the sideways range jumps to about 50 cm (1.27 units): the flicking foot kicks off the toe or heel edge with its stick, the
+  // scooping foot sweeps; both are free (lifted) until that foot catches, then it plants again. Feet ease at about 10/s.
+  // Crouch follows the centre-of-mass heights of that model: riding 1.042, setup 0.79 down to 0.684 with pop strength, manual 0.95,
+  // grind 0.89, powerslide 0.94, caught in the air knees up. Units: hips drop = (1.042 - height) metres x 2.55 units per metre.
+  const M2U = 2.55, COM = { RIDE: 1.042, SETUP: 0.79, HIGH: 0.684, MANUAL: 0.95, GRIND: 0.89, SLIDE: 0.942, AIR: 0.9, IMPACT: 0.86 };
+  const FOOT = { NOSE_Z: -0.62, TAIL_Z: 0.62, OFFSET: 0.05 * M2U, POP_OFFSET: 0.5 * M2U, LIFT: 0.34, DRAG: 0.42, EASE: 10, FREE_EASE: 8 };
+  const footL = new THREE.Vector3(0, 0, FOOT.NOSE_Z), footR = new THREE.Vector3(0, 0, FOOT.TAIL_Z), wantL = new THREE.Vector3(), wantR = new THREE.Vector3();
+  let crouch = 0, impact = 0, wasAirF = false, setupBlend = 0;
+  const drop = (h: number) => Math.max(0, (COM.RIDE - h) * M2U);
+  function footTargets(fr: BeingState['feet'], dt: number, extra: { manual: number; grind: boolean; slide: boolean }) {
+    const y0 = DECK_TOP + ANKLE;
+    wantL.set(0, y0, FOOT.NOSE_Z); wantR.set(0, y0, FOOT.TAIL_Z);
+    let hips = 0, ease = FOOT.EASE;
+    if (fr) {
+      const n = fr.nose, tl = fr.tail;
+      setupBlend += ((fr.phase === 'setup' ? fr.strength : 0) - setupBlend) * Math.min(1, 10 * dt);
+      if (fr.phase === 'ride' || fr.phase === 'setup') {
+        // planted: a small slide with each stick (across always; along only for a foot that is not setting up the pop)
+        const tailSetting = fr.phase === 'setup' && fr.popStick === 'tail', noseSetting = fr.phase === 'setup' && fr.popStick === 'nose';
+        wantL.x += n.x * FOOT.OFFSET; if (!noseSetting) wantL.z += n.y * FOOT.OFFSET;
+        wantR.x += tl.x * FOOT.OFFSET; if (!tailSetting) wantR.z += tl.y * FOOT.OFFSET;
+        hips = fr.phase === 'setup' ? drop(COM.SETUP - setupBlend * (COM.SETUP - COM.HIGH)) : extra.grind ? drop(COM.GRIND) : extra.manual ? drop(COM.MANUAL) : extra.slide ? drop(COM.SLIDE) : 0;
+      } else if (fr.phase === 'air') {
+        if (!fr.caught) {
+          // released: wide sideways range; the flip foot kicks off the edge, the pop foot scoops; the front foot drags up the board
+          ease = FOOT.FREE_EASE;
+          const tailPop = fr.popStick === 'tail', drag = Math.min(1, fr.airT / 0.12);
+          const flipS = tailPop ? n : tl, popS = tailPop ? tl : n;
+          const flipFoot = tailPop ? wantL : wantR, popFoot = tailPop ? wantR : wantL;
+          flipFoot.x = flipS.x * FOOT.POP_OFFSET;
+          flipFoot.z += (tailPop ? -1 : 1) * FOOT.DRAG * drag;                   // the drag toward the other end
+          flipFoot.y = y0 + FOOT.LIFT * (0.7 + 0.6 * Math.min(1, Math.abs(flipS.x)));
+          popFoot.x = popS.x * FOOT.POP_OFFSET;
+          popFoot.y = y0 + FOOT.LIFT * 1.25;
+          if (fr.caughtL) wantL.set(0, y0, FOOT.NOSE_Z);                          // a foot that has caught plants again
+          if (fr.caughtR) wantR.set(0, y0, FOOT.TAIL_Z);
+          hips = drop(COM.AIR);
+        } else {
+          // caught: feet locked across, only the small along-board slide (the sticks tweak the board under them)
+          wantL.z += n.y * FOOT.OFFSET; wantR.z += tl.y * FOOT.OFFSET;
+          hips = drop(COM.AIR);
+        }
+      }
+    }
+    const inAir = !!fr && fr.phase === 'air';
+    if (wasAirF && !inAir) impact = 1;
+    wasAirF = inAir; impact = Math.max(0, impact - dt * 2.5);
+    crouch += (Math.max(hips, impact * drop(COM.IMPACT)) - crouch) * Math.min(1, 10 * dt);
+    const k = Math.min(1, ease * dt);
+    footL.lerp(wantL, k); footR.lerp(wantR, k);
+  }
+
   // ---- two-bone leg IK ----
   const ia = new THREE.Vector3(), ib = new THREE.Vector3(), ic = new THREE.Vector3(), it = new THREE.Vector3(), ik = new THREE.Vector3(), iq = new THREE.Quaternion(), iq2 = new THREE.Quaternion(), iv = new THREE.Vector3(), iw = new THREE.Vector3();
   const ANKLE = 0.24; // ankle above the sole, world units
@@ -551,12 +609,11 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     const pq = o.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
     o.quaternion.copy(pq.multiply(iq2)); o.updateMatrixWorld(true);
   }
-  function footIK(leg: Leg, deckZ: number, weight: number, hover = 0) {
+  function footIK(leg: Leg, local: THREE.Vector3, free: boolean) {
     if (!leg.a || !leg.b || !leg.c) return;
     leg.a.getWorldPosition(ia); leg.b.getWorldPosition(ib); leg.c.getWorldPosition(ic);
-    it.set(0, DECK_TOP + ANKLE + hover, deckZ * (1 + hover * 0.3));
-    if (hover > 0) { boardPivot.updateMatrixWorld(true); it.applyMatrix4(rootFlat()); } else board.localToWorld(it);   // flipping: feet stay over where the board was, not on its spinning deck
-    it.lerp(ic, 1 - weight);
+    it.copy(local);
+    if (free) { boardPivot.updateMatrixWorld(true); it.applyMatrix4(rootFlat()); } else board.localToWorld(it);   // flipping: feet stay over where the board was, not on its spinning deck
     const la = ia.distanceTo(ib), lb = ib.distanceTo(ic);
     const dv = iv.copy(it).sub(ia), d = Math.min(la + lb - 1e-3, Math.max(1e-3, dv.length())); dv.normalize();
     // bend plane from the animated knee
@@ -633,14 +690,16 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     root.rotation.set(run ? 0 : (s.grounded ? s.pitch * 0.5 : s.pitch), s.yaw + (run ? 0 : (s.spin ?? 0)), run ? 0 : -s.roll);
     body.rotation.set(-Math.PI / 2 * prone + lean, stance, riding ? s.roll * 0.35 : 0);
     // Standing, the hips sit HIP_H above the soles; on the board the soles stand on the deck.
-    body.position.y = riding ? HIP_H - RIDE_H + DECK_TOP : 0;
+    body.position.y = riding ? HIP_H - RIDE_H + DECK_TOP - crouch : 0;   // the sticks crouch the rider (centre-of-mass heights above)
     board.visible = boardK > 0.05; board.scale.setScalar(Math.max(boardK, 1e-3));
     if (riding) boardRig.roll(sp * dt);
     // Board: the root carries half the slope pitch, the pivot the rest (all four wheels on the ground); tricks turn it about its middle.
     const flipA = (s.trickFlip ?? 0) * Math.PI * 2, shuvA = (s.trickShuv ?? 0) * Math.PI;
     slideK += ((s.slide ? 1 : 0) - slideK) * Math.min(1, 8 * dt);
     boardLift += ((s.boardAir ? 0.55 : 0) - boardLift) * Math.min(1, 10 * dt);       // the board comes up to the feet after the pop
-    const manualTilt = (s.manual ?? 0) * 0.24, wobble = s.bail ? Math.sin(t * 30) * 0.25 : 0;
+    // manual: nose or tail up 15 degrees, more as the stick goes further, the other foot's stick adds up to 10 (Skater XL's manual target)
+    const mf = s.feet, mPop = mf ? ((s.manual ?? 0) > 0 ? Math.abs(mf.tail.y) : Math.abs(mf.nose.y)) : 0.5, mOther = mf ? ((s.manual ?? 0) > 0 ? -mf.nose.y : mf.tail.y) : 0;
+    const manualTilt = (s.manual ?? 0) * (15 + (mPop - 0.5) * 15 + mOther * 10) * Math.PI / 180, wobble = s.bail ? Math.sin(t * 30) * 0.25 : 0;
     const tw = s.tweak ?? { pitch: 0, roll: 0, shifty: 0 };   // caught in the air: the sticks tweak the board (pitch, roll, shifty)
     boardPivot.rotation.set((riding ? s.pitch * 0.5 : 0) + manualTilt + tw.pitch, shuvA + slideK * 1.1 + tw.shifty, flipA + wobble + tw.roll);
     boardPivot.position.y = -RIDE_H + PIV + boardLift + Math.abs(manualTilt) * 0.6;
@@ -649,9 +708,11 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     // Feet stay on the deck: two-bone IK pulls each foot to its strap (front foot left, regular stance), keeping the knee's bend plane.
     if (riding && mocap && boardK > 0.9) {
       root.updateMatrixWorld(true);
-      const pushing = oneShot === 'Skate_Start', hover = s.feetUp ? 0.55 : 0;
-      footIK(legs.L, -0.62, 1, hover);
-      if (!pushing) footIK(legs.R, 0.62, 1, hover);
+      const pushing = oneShot === 'Skate_Start';
+      const fr = s.feet, free = !!fr && fr.phase === 'air' && !fr.caught;
+      footTargets(fr, dt, { manual: s.manual ?? 0, grind: !!s.grind2, slide: !!s.slide });
+      footIK(legs.L, footL, free);
+      if (!pushing) footIK(legs.R, footR, free);
       if (s.grab && s.grabHand) reachIK(s.grabHand === 'L' ? arms.L : arms.R, s.grab);   // the grabbing hand goes to the board
     }
 
