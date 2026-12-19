@@ -20,7 +20,7 @@ import { createGame, createOrbs } from './game';
 import { createMotes } from './motes';
 import { makeBoard } from './board';
 import { terrainMaterial, rockMaterial, groundColour, createGroundTiles, boulderGeometry, spireGeometry, coniferGeometry, coniferMaterial, createWaveLips, lipPoint, LIP_END } from './ground';
-import { uniform } from 'three/tsl';
+import { uniform, pass, uv, vec2, float } from 'three/tsl';
 import { stepFoot, newFoot, FOOT, JOG, SPRINT } from './foot';
 import { sectionAt, WAVE_IN, WAVE_X } from './terrain';
 import { heightAt, baseHeightAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
@@ -40,6 +40,19 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.FogExp2(SKY, 0.00011); // depth layers: far ranges fade to haze
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 1, 60000);
+// Filmer lens (the skate-video look, after Session's mini-DV camera): mild barrel distortion and a vignette in one cheap pass.
+// The centre is magnified a touch and the edges bow out; corners map to corners, so nothing is cropped away.
+const post = new THREE.PostProcessing(renderer);
+const lensAspect = uniform(window.innerWidth / window.innerHeight);
+{
+  const K = tier === 'low' ? 0.12 : 0.18;
+  const scenePass = pass(scene, camera);
+  const p = uv().sub(0.5);
+  const r2 = p.x.mul(lensAspect).mul(p.x.mul(lensAspect)).add(p.y.mul(p.y)).div(lensAspect.mul(lensAspect).add(1).mul(0.25));   // 0 centre, 1 corner
+  const duv = vec2(0.5, 0.5).add(p.mul(float(1).add(r2.mul(K))).div(1 + K));
+  const vignette = float(1).sub(r2.pow(1.5).mul(0.38));
+  post.outputNode = (scenePass.getTextureNode() as unknown as THREE.TextureNode).uv(duv).mul(vignette);   // (the types miss TextureNode.uv)
+}
 
 // Terrain: a coarse displaced grid out to the far ranges, plus streamed fine tiles around the rider (src/ground.ts).
 // Both share one PBR material: biome colour from vertex colours, photo-scanned ground and cliff detail, normal detail.
@@ -326,7 +339,7 @@ function updateGates(dt: number) {
 // Dirt: clods flung off the back wheels (more on hard carves, thrown to the outside of the turn) and a dust plume that hangs behind.
 // Both take the colour of the ground in the current region.
 const SPRAY = tier === 'low' ? 140 : 240;
-const clodGeo = new THREE.DodecahedronGeometry(0.16, 0);
+const clodGeo = new THREE.DodecahedronGeometry(0.085, 0);
 const sprayMesh = new THREE.InstancedMesh(clodGeo, new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 1 }), SPRAY);
 sprayMesh.frustumCulled = false; sprayMesh.count = SPRAY;
 scene.add(sprayMesh);
@@ -499,8 +512,9 @@ attach(flight, heightAt);
 const motes = createMotes(scene);
 const read = createInput();
 const AUTO = /auto/.test(location.hash);
-const STILL = /still/.test(location.hash); // test hook: freeze the rider (screenshots of a spot)
-let prevPitchIn = 0, prevFlare = false;
+const STILL = /still/.test(location.hash);
+const SIDE = /side/.test(location.hash);   // test hook: camera beside the rider instead of behind // test hook: freeze the rider (screenshots of a spot)
+let prevPitchIn = 0, prevFlare = false, tuckNow = false;
 // On foot (E): hop off the board, run, jump, sprint; E near the board gets back on.
 let onFoot = false, footGlide = false, footAir = 0, boosting = false, dust = 1, boostT = 0; const foot = newFoot();
 const dropRig = makeBoard(); dropRig.setShadow(true);
@@ -681,7 +695,7 @@ function step(dt: number) {
   if (c.flare) bus.emit('spectrum', 'updraft');
   else if (c.pitch < -0.5 && prevPitchIn >= -0.5) bus.emit('spectrum', 'dive');
   else if (Math.abs(c.pitch) < 0.2 && Math.abs(c.roll) < 0.2) bus.emit('spectrum', 'rest');
-  prevPitchIn = c.pitch;
+  prevPitchIn = c.pitch; tuckNow = c.pitch < -0.5;
   spectrum.update(dt);
 }
 
@@ -720,7 +734,7 @@ function render() {
   }
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
     grounded: onFoot ? !footGlide : flight.grounded || !wingsOpen, speed: speedOf(flight), dust, boost: boosting,
-    foot: onFoot && !footGlide, phase: foot.phase, stride: Math.min(1, Math.abs(foot.sp) / JOG) * (flight.grounded ? 1 : 0.4), air: onFoot && !footGlide && !flight.grounded }, rdt, spectrum.toRGB());
+    foot: onFoot && !footGlide, boardAir: !onFoot && !flight.grounded && !wingsOpen, tuck: !onFoot && tuckNow, phase: foot.phase, stride: Math.min(1, Math.abs(foot.sp) / JOG) * (flight.grounded ? 1 : 0.4), air: onFoot && !footGlide && !flight.grounded }, rdt, spectrum.toRGB());
 
   // Camera: close behind the rider (runner-game framing: the character fills about half the frame height),
   // and never below the snow: the line from the rider to the camera is kept above the terrain, rising instantly and settling slowly.
@@ -729,6 +743,7 @@ function render() {
   dYaw = Math.max(-0.9, Math.min(1.1, dYaw));            // never lose sight of the figure
   camYaw = flight.yaw - dYaw;
   camYaw += dYaw * (1 - Math.exp(-2.6 * rdt));           // slow follow, Journey-style
+  if (SIDE) camYaw = flight.yaw - Math.PI / 2;
   // The camera lives in the slope's own frame: back along the surface and up off it, so a 60 degree pitch still reads as a chase view
   // (a camera set level behind the rider ends up inside the hill, or high above him looking straight down).
   {
@@ -780,7 +795,7 @@ function render() {
   updateSpray(rdt);
   updateSandFall(rdt);
   updateStreaks(rdt);
-  renderer.render(scene, camera);
+  post.render();
   hud();
 
   const now = performance.now();
@@ -795,7 +810,7 @@ function render() {
 
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
+  camera.updateProjectionMatrix(); lensAspect.value = camera.aspect;
   renderer.setSize(innerWidth, innerHeight);
 });
 

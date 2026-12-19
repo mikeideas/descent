@@ -10,6 +10,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import riderUrl from './assets/rider.glb?url';
 import { makeBoard, DECK_TOP } from './board';
+import skateClipsUrl from './assets/skate-clips.json?url';
 
 export interface BeingState {
   x: number; y: number; z: number;
@@ -17,6 +18,7 @@ export interface BeingState {
   grounded: boolean;
   speed: number;
   foot?: boolean; phase?: number; stride?: number; air?: boolean; // on foot: running pose
+  boardAir?: boolean; tuck?: boolean; // on the board: off the ground without wings; tucked for speed
   dust?: number; boost?: boolean; // ghillie stardust charge 0..1 and whether it is being spent
 }
 
@@ -311,14 +313,60 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     }
     if (acts.A_TPose) acts.A_TPose.timeScale = 0;  // a held pose: the wingsuit spread
     scarf.mesh.visible = true;
+    scn.traverse((o) => { const n = o.name;
+      if (/thigh\.?L$/i.test(n)) legs.L.a = o; else if (/shin\.?L$/i.test(n)) legs.L.b = o; else if (/foot\.?L$/i.test(n)) legs.L.c = o;
+      else if (/thigh\.?R$/i.test(n)) legs.R.a = o; else if (/shin\.?R$/i.test(n)) legs.R.b = o; else if (/foot\.?R$/i.test(n)) legs.R.c = o; });
+    // Real skateboarding mocap (CMU subject 134), retargeted offline by scripts/retarget-cmu.mjs.
+    return fetch(skateClipsUrl).then((r) => r.json()).then((data: SkateClips) => {
+      for (const [name, c] of Object.entries(data.clips)) {
+        const times = Array.from({ length: c.frames }, (_, i) => i / data.fps);
+        const tracks: THREE.KeyframeTrack[] = Object.entries(c.tracks).map(([b, v]) => new THREE.QuaternionKeyframeTrack(`${THREE.PropertyBinding.sanitizeNodeName(b)}.quaternion`, times, v));
+        tracks.push(new THREE.VectorKeyframeTrack(`${THREE.PropertyBinding.sanitizeNodeName('DEF-hips')}.position`, times, c.hipsPos));
+        const a = mixer!.clipAction(new THREE.AnimationClip(name, -1, tracks)); acts[name] = a; wt[name] = 0;
+        if (name === 'Skate_PumpJump' || name === 'Skate_Start') { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+        else a.setLoop(THREE.LoopPingPong, Infinity);
+        a.enabled = true; a.setEffectiveWeight(0); a.play();
+      }
+      mocap = true;
+    }).catch((e) => console.warn('skate clips unavailable, using the crouch', e));
   }).catch((e) => { console.error('rider failed to load', e); });
 
+  interface SkateClips { fps: number; clips: Record<string, { frames: number; tracks: Record<string, number[]>; hipsPos: number[] }> }
+  let mocap = false;
+  type Leg = { a: THREE.Object3D | null; b: THREE.Object3D | null; c: THREE.Object3D | null };
+  const legs: { L: Leg; R: Leg } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
+  let wasBoardAir = false;
   let t = 0, prone = 0, stance = 0, boardK = 0, boostK = 0, airT = 0, wasAir = false, oneShot = '', oneShotT = 0;
   const lastPos = new THREE.Vector3(), air = new THREE.Vector3(), tmp = new THREE.Vector3(), side = new THREE.Vector3();
   const M = new THREE.Matrix4(), invM = new THREE.Matrix4(), q = new THREE.Quaternion(), neckW = new THREE.Vector3(), m3 = new THREE.Matrix3();
   let started = false;
 
   const fire = (name: string) => { const a = acts[name]; if (!a) return; a.reset(); a.play(); oneShot = name; oneShotT = a.getClip().duration; };
+
+  // ---- two-bone leg IK ----
+  const ia = new THREE.Vector3(), ib = new THREE.Vector3(), ic = new THREE.Vector3(), it = new THREE.Vector3(), ik = new THREE.Vector3(), iq = new THREE.Quaternion(), iq2 = new THREE.Quaternion(), iv = new THREE.Vector3(), iw = new THREE.Vector3();
+  const ANKLE = 0.24; // ankle above the sole, world units
+  function rotateWorld(o: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) {
+    iq.setFromUnitVectors(from.normalize(), to.normalize());
+    o.getWorldQuaternion(iq2); iq2.premultiply(iq);
+    const pq = o.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+    o.quaternion.copy(pq.multiply(iq2)); o.updateMatrixWorld(true);
+  }
+  function footIK(leg: Leg, deckZ: number, weight: number) {
+    if (!leg.a || !leg.b || !leg.c) return;
+    leg.a.getWorldPosition(ia); leg.b.getWorldPosition(ib); leg.c.getWorldPosition(ic);
+    it.set(0, DECK_TOP + ANKLE, deckZ); board.localToWorld(it);
+    it.lerp(ic, 1 - weight);
+    const la = ia.distanceTo(ib), lb = ib.distanceTo(ic);
+    const dv = iv.copy(it).sub(ia), d = Math.min(la + lb - 1e-3, Math.max(1e-3, dv.length())); dv.normalize();
+    // bend plane from the animated knee
+    const pole = iw.copy(ib).sub(ia); pole.addScaledVector(dv, -pole.dot(dv)); if (pole.lengthSq() < 1e-8) pole.set(0, 0, -1); pole.normalize();
+    const cosA = (la * la + d * d - lb * lb) / (2 * la * d), sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+    ik.copy(ia).addScaledVector(dv, la * cosA).addScaledVector(pole, la * sinA);
+    rotateWorld(leg.a, ib.clone().sub(ia), ik.clone().sub(ia));
+    leg.b.getWorldPosition(ib); leg.c.getWorldPosition(ic);
+    rotateWorld(leg.b, ic.clone().sub(ib), it.clone().sub(ib));
+  }
 
   function update(s: BeingState, dt: number, rgb: [number, number, number]) {
     t += dt;
@@ -329,6 +377,9 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     airT = inAir ? airT + dt : 0;
     if (run && !jumping && wasAir) fire(s.speed > 21 ? 'Roll' : 'Jump_Land');          // touchdown on foot
     if (run && jumping && !wasAir) fire('Jump_Start');
+    if (mocap && s.boardAir && !wasBoardAir) fire('Skate_PumpJump');
+    if (mocap && !run && s.grounded && s.boost && oneShot !== 'Skate_Start' && boostK < 0.2) fire('Skate_Start');
+    wasBoardAir = !!s.boardAir;
     wasAir = run ? jumping : glide;
     oneShotT -= dt; if (oneShotT <= 0) oneShot = '';
 
@@ -341,9 +392,16 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
       if (acts.Jog_Fwd_Loop) acts.Jog_Fwd_Loop.timeScale = Math.max(0.7, Math.min(1.8, sp / 11));
       if (acts.Sprint_Loop) acts.Sprint_Loop.timeScale = Math.max(0.8, Math.min(1.6, sp / 22));
     } else if (run && jumping) target.Jump_Loop = 1;
+    else if (riding && mocap) {
+      // On the board: the CMU skater. Cruise, lean into turns by the carve roll, tuck for speed; pump-jump on a hop, push-off on a boost.
+      const lean = Math.max(-1, Math.min(1, s.roll / 0.8));
+      const tuck = s.tuck ? 1 : 0;
+      target.Skate_Forward = (1 - Math.abs(lean)) * (1 - tuck); target.Skate_LeanRight = Math.max(0, lean) * (1 - tuck); target.Skate_LeanLeft = Math.max(0, -lean) * (1 - tuck);
+      target.Skate_Tuck = tuck;
+    }
     else if (riding) target.Crouch_Idle_Loop = 1;
     else target.A_TPose = 1;                                   // gliding: arms and legs spread, turned prone
-    if (oneShot && (run || oneShot === 'Jump_Start')) { for (const n in target) target[n] *= 0.15; target[oneShot] = 1; }
+    if (oneShot && (run || oneShot === 'Jump_Start' || (riding && oneShot.startsWith('Skate_')))) { for (const n in target) target[n] *= 0.15; target[oneShot] = 1; }
     const kw = Math.min(1, 10 * dt);
     for (const n in acts) {
       wt[n] += ((target[n] ?? 0) - wt[n]) * kw;
@@ -351,7 +409,7 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     }
 
     // Body pose: prone in the glide, side-on on the board, a lean into the run.
-    const pr = glide ? 1 : 0, st = riding ? 1.25 : 0, bd = riding ? 1 : 0;
+    const pr = glide ? 1 : 0, st = riding && !mocap ? 1.25 : 0, bd = riding ? 1 : 0;   // the mocap skater already stands side-on
     prone += (pr - prone) * k; stance += (st - stance) * k; boardK += (bd - boardK) * Math.min(1, 12 * dt);
     const lean = run && !jumping ? -Math.min(0.22, sp * 0.008) : riding ? 0.12 : 0;
     root.rotation.set(run ? 0 : (s.grounded ? s.pitch * 0.5 : s.pitch), s.yaw, run ? 0 : -s.roll);
@@ -363,6 +421,13 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     board.rotation.x = riding ? s.pitch * 0.5 : 0;   // the root carries half the slope pitch; the board takes the rest, so all four wheels sit on the ground
 
     if (mixer) mixer.update(dt);
+    // Feet stay on the deck: two-bone IK pulls each foot to its strap (front foot left, regular stance), keeping the knee's bend plane.
+    if (riding && mocap && boardK > 0.9) {
+      root.updateMatrixWorld(true);
+      const pushing = oneShot === 'Skate_Start';
+      footIK(legs.L, -0.62, 1);
+      if (!pushing) footIK(legs.R, 0.62, 1);
+    }
 
     // Stardust: lit tips = charge; boosting makes them blaze and flutter.
     uDust.value = Math.max(0, Math.min(1, s.dust ?? 1));
