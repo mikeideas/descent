@@ -19,9 +19,10 @@ import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
 import { createGame, createOrbs } from './game';
 import { createMotes } from './motes';
 import { makeBoard } from './board';
-import { terrainMaterial, rockMaterial, groundColour, createGroundTiles, boulderGeometry, spireGeometry, coniferGeometry, coniferMaterial } from './ground';
+import { terrainMaterial, rockMaterial, groundColour, createGroundTiles, boulderGeometry, spireGeometry, coniferGeometry, coniferMaterial, createWaveLips, lipPoint, LIP_END } from './ground';
 import { uniform } from 'three/tsl';
 import { stepFoot, newFoot, FOOT, JOG, SPRINT } from './foot';
+import { sectionAt, WAVE_IN, WAVE_X } from './terrain';
 import { heightAt, baseHeightAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
 
 let tier: Tier = (/tier=(low|medium|high)/.exec(location.hash)?.[1] as Tier | undefined) ?? pickTier(); // #tier=low forces a tier (testing)
@@ -44,7 +45,8 @@ const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerH
 // Both share one PBR material: biome colour from vertex colours, photo-scanned ground and cliff detail, normal detail.
 const camU = uniform(new THREE.Vector3());
 const tiles = createGroundTiles(scene, terrainMaterial({ vertexColors: true, lite: tier === 'low' }),
-  { tile: 240, seg: tier === 'low' ? 32 : 48, radius: tier === 'low' ? 2 : 3, shadows: true });
+  { tile: 120, seg: tier === 'low' ? 32 : 48, radius: tier === 'low' ? 4 : 5, shadows: true });   // 2.5 to 3.75 unit grid: moguls stay round
+createWaveLips(scene, terrainMaterial({ vertexColors: true, sand: true, lite: tier === 'low' }), tier !== 'low');
 {
   const W = 9000, L = 22000, nx = tier === 'low' ? 200 : 280, nz = tier === 'low' ? 380 : 480;
   const g = new THREE.PlaneGeometry(W, L, nx, nz);
@@ -349,7 +351,7 @@ function updateSpray(dt: number) {
   const bm = biomeAt(progress);
   dirtCol.setRGB(bm.ground[0] * 0.55, bm.ground[1] * 0.5, bm.ground[2] * 0.45);
   (sprayMesh.material as THREE.MeshStandardMaterial).color.copy(dirtCol);
-  dustCol.setRGB(Math.min(1, bm.ground[0] * 0.5 + 0.5), Math.min(1, bm.ground[1] * 0.5 + 0.45), Math.min(1, bm.ground[2] * 0.5 + 0.4));
+  dustCol.setRGB(Math.min(1, bm.ground[0] * 0.75 + 0.22), Math.min(1, bm.ground[1] * 0.72 + 0.18), Math.min(1, bm.ground[2] * 0.7 + 0.14));
   const sy = Math.sin(flight.yaw), cy = Math.cos(flight.yaw);
   if (riding && sp > 8) {
     const carve = Math.min(1, Math.abs(flight.roll) * 1.6), n = Math.min(7, Math.round(sp / 22 + carve * 3) + 1);
@@ -392,8 +394,43 @@ function updateSpray(dt: number) {
     d.life -= dt; const age = 1 - d.life / 1.4;
     d.sp.position.x += d.vx * dt; d.sp.position.y += d.vy * dt; d.sp.position.z += d.vz * dt; d.vx *= 1 - dt; d.vz *= 1 - dt;
     d.sp.scale.setScalar(2.2 + age * 10);
-    const m = d.sp.material as THREE.SpriteMaterial; m.opacity = 0.55 * (1 - age) * Math.min(1, age * 5); m.color.copy(dustCol);
+    const m = d.sp.material as THREE.SpriteMaterial; m.opacity = 0.42 * (1 - age) * Math.min(1, age * 5); m.color.copy(dustCol);
   }
+}
+
+// Sand pouring off the wave lip near the rider: the wave keeps "throwing" its curtain over the face.
+const GRAINS = tier === 'low' ? 240 : 480;
+const grainMesh = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.05, 0), new THREE.MeshBasicMaterial({ color: 0xe0c08a }), GRAINS);
+grainMesh.frustumCulled = false; scene.add(grainMesh);
+const grainP = new Float32Array(GRAINS * 7);
+{ const zero = new THREE.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < GRAINS; i++) grainMesh.setMatrixAt(i, zero); }
+let grainHead = 0, grainAcc = 0;
+const grainV = new THREE.Vector3(), grainM = new THREE.Matrix4(), grainS = new THREE.Vector3(), grainQ = new THREE.Quaternion();
+function updateSandFall(dt: number) {
+  const d0 = -flight.z, sec = sectionAt(d0 + 30);
+  if (sec && sec.fade * sec.size > 0.3) {
+    const bm = biomeAt(progress);
+    (grainMesh.material as THREE.MeshBasicMaterial).color.setRGB(Math.min(1, bm.ground[0] * 0.8 + 0.3), Math.min(1, bm.ground[1] * 0.8 + 0.26), Math.min(1, bm.ground[2] * 0.75 + 0.2));
+    grainAcc += dt * 360;
+    while (grainAcc > 1) {
+      grainAcc -= 1;
+      const d = d0 - 15 + Math.random() * 95, tip = lipPoint(d, LIP_END - Math.random() * 0.25, Math.random() * 1.4, grainV);
+      if (!tip) continue;
+      const i = grainHead++ % GRAINS, o = i * 7, side = sectionAt(d)?.side ?? 1;
+      grainP[o] = tip.x; grainP[o + 1] = tip.y; grainP[o + 2] = tip.z;
+      grainP[o + 3] = -side * (1 + Math.random() * 3); grainP[o + 4] = -Math.random() * 2; grainP[o + 5] = (Math.random() - 0.5) * 2;
+      grainP[o + 6] = 1.6;
+    }
+  }
+  for (let i = 0; i < GRAINS; i++) {
+    const o = i * 7; let life = grainP[o + 6]; if (life <= 0) continue;
+    life -= dt; grainP[o + 6] = life;
+    grainP[o + 4] -= 20 * dt; grainP[o] += grainP[o + 3] * dt; grainP[o + 1] += grainP[o + 4] * dt; grainP[o + 2] += grainP[o + 5] * dt;
+    if (grainP[o + 1] < heightAt(grainP[o], grainP[o + 2])) grainP[o + 6] = life = 0;
+    grainV.set(grainP[o], grainP[o + 1], grainP[o + 2]); grainS.setScalar(life > 0 ? 0.6 + (i % 4) * 0.35 : 0);
+    grainM.compose(grainV, grainQ, grainS); grainMesh.setMatrixAt(i, grainM);
+  }
+  grainMesh.instanceMatrix.needsUpdate = true;
 }
 
 // One colossus on the first plateau, off the descent line: you pass beneath its gaze.
@@ -462,6 +499,7 @@ attach(flight, heightAt);
 const motes = createMotes(scene);
 const read = createInput();
 const AUTO = /auto/.test(location.hash);
+const STILL = /still/.test(location.hash); // test hook: freeze the rider (screenshots of a spot)
 let prevPitchIn = 0, prevFlare = false;
 // On foot (E): hop off the board, run, jump, sprint; E near the board gets back on.
 let onFoot = false, footGlide = false, footAir = 0, boosting = false, dust = 1, boostT = 0; const foot = newFoot();
@@ -470,7 +508,7 @@ const dropBoard = dropRig.group; dropBoard.visible = false; dropBoard.rotation.o
 const brd = { x: 0, y: 0, z: 0, yaw: 0, sp: 0 };
 const BOARD_REACH = 11;
 const BOOST_T = 1.1, BOOST_ACC = 42; // seconds, units/s² of surge
-let airHold = 0, wingsOpen = false; // wings open only after holding the button in the air; the ground and the fall are the default
+let airHold = 0, wingsOpen = false, wingsLatch = false, glideLatch = false, barrelT = 0; // wings open only after holding the button in the air; the ground and the fall are the default
 
 // Landscape only: ask for the orientation lock where the browser allows it, otherwise pause behind a rotate prompt.
 try { (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')?.catch(() => {}); } catch { /* not supported */ }
@@ -484,6 +522,26 @@ const syncRotate = () => { rotate.style.display = portrait() ? 'flex' : 'none'; 
 addEventListener('resize', syncRotate); addEventListener('orientationchange', syncRotate); syncRotate();
 
 const RIDER_R = 1.6;
+/** Landing on the downslope of a bump (steeper than the hill around it) keeps flow: a small speed kick and points. */
+function landedOnBack() {
+  const sp = Math.hypot(flight.vx, flight.vz); if (sp < 1) return;
+  const dx = flight.vx / sp, dz = flight.vz / sp;
+  const local = (heightAt(flight.x + dx * 2, flight.z + dz * 2) - heightAt(flight.x - dx * 2, flight.z - dz * 2)) / 4;
+  const broad = (baseHeightAt(flight.x + dx * 25, flight.z + dz * 25) - baseHeightAt(flight.x - dx * 25, flight.z - dz * 25)) / 50;
+  if (local < broad - 0.12) { const k = Math.min(1.1, (sp + 9) / sp); flight.vx *= k; flight.vz *= k; game.trick('BACKSIDE LANDING', 60); }
+}
+/** Barrel: riding the wave face under the lip. Time inside scores on the way out. */
+function updateBarrel(dt: number) {
+  const d = -flight.z, sec = sectionAt(d);
+  let inside = false;
+  if (sec && !onFoot && sec.fade * sec.size > 0.45) {
+    const so = (flight.x - pathX(flight.z)) * sec.side, top = lipPoint(d, Math.PI / 2, 0, barrelV);
+    inside = !!top && so > WAVE_IN + 6 && so < WAVE_X - 1 && flight.y < top.y - 3;
+  }
+  if (inside) { if (barrelT === 0) bus.emit('spectrum', 'updraft'); barrelT += dt; }
+  else if (barrelT > 0) { if (barrelT > 0.6) game.trick(barrelT > 2.5 ? 'DEEP BARREL' : 'BARREL', Math.round(120 * barrelT), 3); barrelT = 0; }
+}
+const barrelV = new THREE.Vector3();
 const CAM_CLEAR = 1.8; // metres of snow clearance under the camera and its line of sight
 let camLift = 0, camBack = 8;
 const camN = new THREE.Vector3(0, 1, 0), camF = new THREE.Vector3(0, 0, -1);
@@ -523,7 +581,7 @@ function collide(f: typeof flight) {
 }
 
 function step(dt: number) {
-  if (portrait()) return;
+  if (portrait() || STILL) return;
   const c = read();
   if (AUTO && !onFoot) { // test autopilot (#auto): follows the channel so screenshots and demo captures show real riding
     const tx = pathX(flight.z - 70), want = Math.atan2(-(tx - flight.x), 70), err = Math.atan2(Math.sin(want - flight.yaw), Math.cos(want - flight.yaw));
@@ -553,14 +611,16 @@ function step(dt: number) {
     boosting = false;
     if (flight.grounded) { footGlide = false; footAir = 0; dust = Math.min(1, dust + 0.35 * dt); }
     else { footAir = c.space ? footAir + dt : 0; }
-    if (!flight.grounded && !footGlide && footAir > 0.18) { // hold jump in the air: open the wings
+    if (!flight.grounded && !footGlide && c.flareDouble) glideLatch = true;   // double tap: squirrel suit glide without the stardust lift
+    if (!flight.grounded && !footGlide && (footAir > 0.18 || glideLatch)) { // hold jump in the air: open the wings
       footGlide = true;
       const hs = Math.hypot(flight.vx, flight.vz); flight.pitch = Math.atan2(flight.vy, Math.max(hs, 1)); flight.alpha = 0.06; flight.air = 0.3;
     }
-    if (footGlide && (!c.space || flight.grounded)) { footGlide = false; foot.sp = Math.hypot(flight.vx, flight.vz); }
+    if (footGlide && glideLatch && c.flareDouble) glideLatch = false;   // double tap again: fold the suit
+    if (footGlide && ((!c.space && !glideLatch) || flight.grounded)) { footGlide = false; glideLatch = false; foot.sp = Math.hypot(flight.vx, flight.vz); }
     if (footGlide) {
       stepFlight(flight, -c.pitch, c.roll, false, dt, true);
-      if (dust > 0) { boosting = true; flight.vy += 17 * dt; dust = Math.max(0, dust - 0.2 * dt); } // stardust lift: coast up and float
+      if (dust > 0 && !glideLatch) { boosting = true; flight.vy += 17 * dt; dust = Math.max(0, dust - 0.2 * dt); } // stardust lift: coast up and float
       const gnd = heightAt(flight.x, flight.z) + FOOT;
       if (flight.y <= gnd && flight.vy <= 0.5) { // touch down running
         flight.y = gnd; flight.vy = 0; flight.grounded = true; footGlide = false;
@@ -580,16 +640,17 @@ function step(dt: number) {
   } else read.setLabel('GET OFF');
   if (!onFoot) {
   if (flight.grounded) {
-    wingsOpen = false; airHold = 0;
+    wingsOpen = false; airHold = 0; wingsLatch = false;
     if (c.flare && !prevFlare) { jump(flight); airHold = 0; }   // press to hop off the surface
     else stepCarve(flight, c.roll, c.pitch > 0.5, dt, heightAt, c.pitch < -0.5); // stick down brakes, stick up tucks for speed
   }
   if (!flight.grounded) {
     airHold = c.flare ? airHold + dt : 0;
-    wingsOpen = airHold > 0.25;                       // hold the button in the air to open the wings
+    if (c.flareDouble) wingsLatch = !wingsLatch;      // double tap: squirrel suit stays open (no stardust spent) until you land or double tap again
+    wingsOpen = wingsLatch || airHold > 0.25;         // or hold the button in the air
     stepFlight(flight, -c.pitch, c.roll, false, dt, wingsOpen);
     if (!wingsOpen) fallAssist(flight, heightAt, dt);   // a hop is a hop: snap back down unless you open the wings
-    tryLand(flight, heightAt);
+    if (tryLand(flight, heightAt)) landedOnBack();
     const rock = heightAt(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
     if (flight.y < rock) flight.y = rock;
   }
@@ -609,6 +670,7 @@ function step(dt: number) {
   } else if (!onFoot) boosting = false;
   if (!onFoot && flight.grounded) dust = Math.min(1, dust + 0.07 * dt);   // rolling slowly recharges the stardust
   collide(flight);
+  updateBarrel(dt);
   updateGates(dt);
   nearMiss(flight);
   const prog = Math.min(1, Math.max(0, -flight.z / -VALLEY_Z));
@@ -679,6 +741,8 @@ function render() {
     camN.y += ((1 / nl) * (1 - air01) + air01 - camN.y) * kN;
     camN.z += ((-gzs / nl) * (1 - air01) - camN.z) * kN;
     camN.normalize();
+    // On steep side faces (the sand-wave walls) don't follow the slope all the way, or the view tips over and looks straight down.
+    if (camN.y < 0.88) { const hk = Math.hypot(camN.x, camN.z), want = Math.sqrt(1 - 0.88 * 0.88); camN.x *= want / hk; camN.z *= want / hk; camN.y = 0.88; }
     camF.set(-Math.sin(camYaw), 0, -Math.cos(camYaw));
     camF.addScaledVector(camN, -camF.dot(camN)).normalize();   // forward, flattened onto the slope
   }
@@ -714,6 +778,7 @@ function render() {
   dir.target.position.set(flight.x, flight.y, flight.z);
   dir.position.copy(dir.target.position).addScaledVector(SUN_DIR, 500);
   updateSpray(rdt);
+  updateSandFall(rdt);
   updateStreaks(rdt);
   renderer.render(scene, camera);
   hud();

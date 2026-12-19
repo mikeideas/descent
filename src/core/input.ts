@@ -1,7 +1,7 @@
 // Keyboard, gamepad and on-screen touch controls to two analog axes (pitch, roll) and a flare/hop button.
 // Touch: a floating stick anywhere in the left half (appears under the thumb) (drag up = nose up, left/right = steer), a big button at bottom right
 // (tap = hop from the surface, hold = flare in the air). Controls are shown only on touch devices.
-export interface Controls { pitch: number; roll: number; flare: boolean; space: boolean; shift: boolean; interact: boolean; boost: boolean }
+export interface Controls { pitch: number; roll: number; flare: boolean; space: boolean; shift: boolean; interact: boolean; boost: boolean; flareDouble: boolean }
 
 const SIZE = 150, KNOB = 64, R = 48; // px
 
@@ -54,12 +54,21 @@ export function createInput() {
     zone.addEventListener('pointerup', release);
     zone.addEventListener('pointercancel', release);
 
+    // The whole right half is the hop / fly control too (tap to hop, hold for wings, double tap for the squirrel suit);
+    // the buttons sit on top of it.
+    const rzone = css(document.createElement('div'),
+      'position:fixed;right:0;top:0;width:50vw;height:100vh;touch-action:none;z-index:2;-webkit-user-select:none;user-select:none');
+    document.body.appendChild(rzone);
+    let rzId = -1;
+    rzone.addEventListener('pointerdown', (e) => { if (rzId !== -1) return; rzId = e.pointerId; rzone.setPointerCapture(e.pointerId); flareHeld = true; e.preventDefault(); });
+    const rzUp = (e: PointerEvent) => { if (e.pointerId !== rzId) return; rzId = -1; flareHeld = false; };
+    rzone.addEventListener('pointerup', rzUp); rzone.addEventListener('pointercancel', rzUp);
     const btn = css(document.createElement('div'),
       `position:fixed;right:calc(22px + env(safe-area-inset-right));bottom:${pad};width:${SIZE - 20}px;height:${SIZE - 20}px;border-radius:50%;` +
       'background:rgba(244,239,224,0.12);border:2px solid rgba(244,239,224,0.35);touch-action:none;z-index:3;' +
       'display:flex;align-items:center;justify-content:center;font:600 13px system-ui;letter-spacing:.08em;color:rgba(244,239,224,0.8);' +
       '-webkit-user-select:none;user-select:none;text-align:center;padding:0 14px;box-sizing:border-box');
-    btn.textContent = 'HOP · HOLD WINGS';
+    btn.textContent = 'HOP · 2× SUIT';
     document.body.appendChild(btn);
     const ib = css(document.createElement('div'),
       `position:fixed;right:calc(30px + env(safe-area-inset-right));bottom:calc(${SIZE + 16}px + env(safe-area-inset-bottom));width:84px;height:44px;border-radius:22px;` +
@@ -94,9 +103,13 @@ export function createInput() {
       flare = flare || !!gp.buttons[0]?.pressed;
     }
     const interact = interactP || !!gp?.buttons[2]?.pressed && !wasPad; wasPad = !!gp?.buttons[2]?.pressed; interactP = false;
+    // double tap of the fly control (button, right half, Space, pad A) within 0.35 s
+    let flareDouble = false;
+    if (flare && !prevFlare) { const now = performance.now(); if (now - lastRise < 350) { flareDouble = true; lastRise = 0; } else lastRise = now; }
+    prevFlare = flare;
     const boost = boostP || !!gp?.buttons[1]?.pressed && !wasPadB; wasPadB = !!gp?.buttons[1]?.pressed; boostP = false;
-    return { pitch, roll, flare, space: keys.has('Space') || flareHeld || !!gp?.buttons[0]?.pressed, shift: keys.has('ShiftLeft') || keys.has('ShiftRight') || (!!gp && Math.hypot(gp.axes[0], gp.axes[1]) > 0.85), interact, boost };
+    return { pitch, roll, flare, space: keys.has('Space') || flareHeld || !!gp?.buttons[0]?.pressed, shift: keys.has('ShiftLeft') || keys.has('ShiftRight') || (!!gp && Math.hypot(gp.axes[0], gp.axes[1]) > 0.85), interact, boost, flareDouble };
   };
-  let wasPad = false, wasPadB = false;
+  let wasPad = false, wasPadB = false, prevFlare = false, lastRise = 0;
   return Object.assign(read, { setLabel(t: string) { if (interactLabel && interactLabel.textContent !== t) interactLabel.textContent = t; } });
 }

@@ -59,6 +59,20 @@ export function pathX(z: number): number {
   return ease * (330 * Math.sin(d / 1500) + 140 * Math.sin(d / 520 + 1));
 }
 
+// Feature sections (Michael, 2026-12-18): every SEC_EVERY metres a SEC_LEN stretch with a sand wave on one side and moguls in the middle.
+export const SEC_START = 1100, SEC_EVERY = 760, SEC_LEN = 300;
+export const WAVE_IN = 24, WAVE_X = 56, WAVE_H = 17;    // face starts WAVE_IN from the line, crest at WAVE_X, crest height
+export const MOGUL_W = 22, MOGUL_H = 2.6;
+export interface Section { k: number; local: number; side: number; fade: number; size: number }
+/** The feature section at run distance d (metres down from the summit), or null. The wave grows along the section, so it peels. */
+export function sectionAt(d: number): Section | null {
+  if (d < SEC_START || d > RUN - 2800) return null;
+  const k = Math.floor((d - SEC_START) / SEC_EVERY), local = d - SEC_START - k * SEC_EVERY;
+  if (local > SEC_LEN) return null;
+  const fade = smooth(0, 60, local) * (1 - smooth(SEC_LEN - 60, SEC_LEN, local));
+  return { k, local, side: k % 2 ? 1 : -1, fade, size: 0.55 + 0.45 * Math.sin(Math.PI * local / SEC_LEN) };
+}
+
 function baseHeight(x: number, z: number): number {
   const d = Math.min(RUN + 600, Math.max(-600, -z));
   let h = centreHeight(d);
@@ -79,6 +93,18 @@ function baseHeight(x: number, z: number): number {
   const swell = 0.55 + 0.45 * Math.sin(d / 610 + 0.7);
   h += inRun * 9 * swell * Math.sin(d / 52 + 0.4 * Math.sin(d / 97));
   h += inRun * (fbm(x / 65 + 31, z / 65) - 0.45) * 6;  // broad mounds across the channel
+  // Feature sections: a sand wave curling over one side (ride the face, get barrelled under its lip) and a mogul field in the middle.
+  const sec = sectionAt(d);
+  if (sec) {
+    const so = off * sec.side;                                       // offset toward the wave side
+    const u = clamp01((so - WAVE_IN) / (WAVE_X - WAVE_IN));
+    const face = so < WAVE_X ? Math.pow(u, 2.2) : Math.max(0, 1 - (so - WAVE_X) / 26);   // concave face up to the crest, quick back side
+    h += sec.fade * sec.size * WAVE_H * (so > WAVE_IN ? face : 0);
+    if (Math.abs(off) < MOGUL_W) {                                    // moguls: staggered rounded bumps
+      const a = 0.5 + 0.5 * Math.sin(d / 5.5), b = 0.5 + 0.5 * Math.sin(off / 5 + d / 11 + 1.7);   // bumps ~35 m apart down the line
+      h += sec.fade * (1 - smooth(MOGUL_W - 8, MOGUL_W, Math.abs(off))) * MOGUL_H * Math.pow(a * b, 1.4);
+    }
+  }
   // Lake basin flattens to the floor.
   const dl = Math.hypot(x, z - VALLEY_Z);
   h *= smooth(LAKE_R * 1.1, LAKE_R * 3.2, dl);

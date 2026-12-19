@@ -81,6 +81,8 @@ export function createGame() {
     orb() { st.orbs++; total++; const up = bump(); st.maxCombo = Math.max(st.maxCombo, mult); addScore(10); chime(Math.min(11, combo % 12)); return up; },
     gate() { st.gates++; bump(3); st.maxCombo = Math.max(st.maxCombo, mult); addScore(100); pop('GATE +' + 100 * mult); tone(0, 0.6, 0.08); tone(7, 0.7, 0.06); tone(12, 0.9, 0.05); },
     near() { st.near++; bump(1); addScore(50); pop('NEAR MISS'); tone(24, 0.15, 0.05, 'triangle'); },
+    /** A named move (barrel, mogul landing): combo, points and a popup. */
+    trick(name: string, points: number, combo = 1) { bump(combo); addScore(points); pop(`${name} +${Math.round(points * mult)}`); tone(14, 0.35, 0.06); tone(21, 0.5, 0.04); },
     /** Call every sim step. */
     update(dt: number, grounded: boolean, speed: number, vy: number, wings: boolean, progress: number, biome: string, biomeCount: number) {
       st.maxSpeed = Math.max(st.maxSpeed, speed);

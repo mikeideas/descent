@@ -6,7 +6,7 @@ import {
   cameraViewMatrix, mx_noise_float, abs, normalize, max, instanceIndex,
 } from 'three/tsl';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { baseHeightAt, grain } from './terrain';
+import { baseHeightAt, grain, pathX, sectionAt, SEC_START, SEC_EVERY, SEC_LEN, WAVE_X, VALLEY_Z } from './terrain';
 import { biomeAt, progressAt } from './biomes';
 import groundDiff from './assets/dry_ground_rocks_diff.jpg?url';
 import groundNor from './assets/dry_ground_rocks_nor_gl.jpg?url';
@@ -39,13 +39,13 @@ function triplanar(t: THREE.Texture, p: ReturnType<typeof vec3>, n: ReturnType<t
  * Terrain material. Biome colour (vertex colours) carries the palette; photo albedo adds grain at two scales;
  * steep faces switch to triplanar cliff rock; tangent-free normal detail from both normal maps.
  */
-export function terrainMaterial(opts: { vertexColors: boolean; lite?: boolean; farDrop?: { cam: ReturnType<typeof uniform>; r: number } }): THREE.MeshStandardNodeMaterial {
+export function terrainMaterial(opts: { vertexColors: boolean; lite?: boolean; sand?: boolean; farDrop?: { cam: ReturnType<typeof uniform>; r: number } }): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 });
   const p = positionWorld, n = normalize(normalWorld);
-  const rockT = smoothstep(0.86, 0.62, n.y);
+  const rockT = opts.sand ? float(0) : smoothstep(0.86, 0.62, n.y);   // sand waves stay sand even where they overhang
   // ground: planar xz at two scales (8 and 41 units) mixed by noise so the repeat never lines up
   // (lite, for phones: one ground sample and no procedural noise; the fragment shader covers the whole screen)
-  const g1 = texture(T.gD, p.xz.mul(1 / 8));
+  const g1 = opts.sand ? triplanar(T.gD, p, n, 8) : texture(T.gD, p.xz.mul(1 / 8));
   const gAlb = opts.lite ? g1.rgb.div(G_AVG)
     : mix(g1, texture(T.gD, p.xz.mul(1 / 41).add(vec2(0.37, 0.71))), mx_noise_float(p.xz.mul(0.013)).mul(0.3).add(0.3)).rgb.div(G_AVG);
   const rAlb = triplanar(T.rD, p, n, 14).rgb.div(R_AVG);
@@ -249,3 +249,42 @@ export function coniferMaterial(): THREE.MeshStandardNodeMaterial {
   return mat;
 }
 
+
+/** Lip of the sand wave at run distance d: a curl of radius r rising from the crest and hanging back over the face.
+ *  theta 0 = crest, PI/2 = top, LIP_END = the hanging tip. Returns null outside a section. */
+export const LIP_END = Math.PI * 1.12;
+export function lipPoint(d: number, theta: number, inset = 0, out = new THREE.Vector3()): THREE.Vector3 | null {
+  const sec = sectionAt(d); if (!sec) return null;
+  const z = -d, xc = pathX(z), side = sec.side, crestX = xc + side * WAVE_X;
+  const r = 10.5 * sec.fade * sec.size, cy = baseHeightAt(crestX, z);
+  const rr = Math.max(0.01, r - inset);
+  return out.set(crestX - side * r + side * rr * Math.cos(theta), cy + rr * Math.sin(theta), z);
+}
+
+/** One mesh per section: the curling lip (outer and inner skins plus the tip), sand material. */
+export function createWaveLips(scene: THREE.Scene, mat: THREE.Material, shadows: boolean) {
+  const RUNL = -VALLEY_Z, A = 16, STEP = 5, T = 1.6;
+  const v = new THREE.Vector3(), cols: number[] = [], tmp = new Float32Array(3);
+  for (let k = 0; SEC_START + k * SEC_EVERY < RUNL - 2800; k++) {
+    const pos: number[] = [], idx: number[] = []; cols.length = 0;
+    const rings = Math.floor(SEC_LEN / STEP) + 1, per = A * 2 + 2;   // outer arc, inner arc (reversed), joined at the tip
+    for (let i = 0; i < rings; i++) {
+      const d = SEC_START + k * SEC_EVERY + Math.min(SEC_LEN - 0.01, i * STEP);
+      for (let j = 0; j < per; j++) {
+        const outer = j <= A, tj = outer ? j / A : (per - 1 - j) / A;
+        const p = lipPoint(d, tj * LIP_END, outer ? 0 : T, v) ?? v.set(0, -1e4, -d);
+        pos.push(p.x, p.y, p.z);
+        groundColour(p.x, p.z, p.y, 0.2, tmp, 0); cols.push(tmp[0] * 1.08, tmp[1] * 1.05, tmp[2]);
+      }
+    }
+    for (let i = 0; i < rings - 1; i++) for (let j = 0; j < per - 1; j++) {
+      const a = i * per + j, b = a + 1, c = a + per, e = c + 1; idx.push(a, c, b, b, c, e);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, mat); m.castShadow = shadows; m.receiveShadow = shadows;
+    scene.add(m);
+  }
+}
