@@ -5,7 +5,7 @@
 // a crouched stance on the board, and the arms-out T pose turned prone for the wingsuit glide.
 // The spectrum scarf is still verlet cloth, pinned at the neck.
 import * as THREE from 'three/webgpu';
-import { attribute, uniform, uv, positionLocal, time, sin, vec3, float, smoothstep, step, fract, vertexColor, pow } from 'three/tsl';
+import { attribute, uniform, uv, positionLocal, time, sin, vec3, float, smoothstep, step, fract, vertexColor, pow, floor, int, ivec2, textureLoad } from 'three/tsl';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import riderUrl from './assets/rider.glb?url';
@@ -19,6 +19,7 @@ export interface BeingState {
   speed: number;
   foot?: boolean; phase?: number; stride?: number; air?: boolean; // on foot: running pose
   boardAir?: boolean; tuck?: boolean; // on the board: off the ground without wings; tucked for speed
+  trickFlip?: number; trickShuv?: number; spin?: number; manual?: number; feetUp?: boolean; tweak?: { pitch: number; roll: number; shifty: number }; slide?: boolean; grab?: string; bail?: boolean; // board tricks (src/tricks.ts)
   dust?: number; boost?: boolean; // ghillie stardust charge 0..1 and whether it is being spent
 }
 
@@ -116,7 +117,9 @@ class Cloth {
 const PALETTE = [0x5e6a2c, 0x6e5a3a, 0x9c8a62, 0x48502a, 0x7d7d44, 0x52402c, 0xb09f70].map((h) => new THREE.Color(h));
 
 /** Build the ghillie: strand cards scattered over the mannequin's skin in its bind pose, skinned to the same bones. */
-function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, mat: THREE.Material): THREE.SkinnedMesh {
+/** Per-strand data for the CPU strand simulation, in skeleton bind space (bindMatrix applied), plus the skin weights of each root. */
+export interface StrandSim { n: number; root: Float32Array; tip: Float32Array; nrm: Float32Array; si: Uint16Array; sw: Float32Array }
+function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, mat: THREE.Material): { mesh: THREE.SkinnedMesh; sim: StrandSim } {
   // Gather every triangle in world space (bind pose) with its area, normal and the skin data of its corners.
   type Tri = { a: number; b: number; c: number; m: number };
   const tris: Tri[] = [], cum: number[] = [];
@@ -141,7 +144,8 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
   const ROWS = 4, VPS = ROWS * 4;                       // two crossed cards, ROWS rows of 2 vertices each
   const n = count, V = n * VPS;
   const pos = new Float32Array(V * 3), nor = new Float32Array(V * 3), uvs = new Float32Array(V * 2), col = new Float32Array(V * 3);
-  const sIdx = new Uint16Array(V * 4), sWt = new Float32Array(V * 4), strand = new Float32Array(V * 3); // length, tip threshold, phase
+  const sIdx = new Uint16Array(V * 4), sWt = new Float32Array(V * 4), strand = new Float32Array(V * 4); // length, tip threshold, phase, strand index
+  const simRoot = new Float32Array(n * 3), simTip = new Float32Array(n * 3), simNrm = new Float32Array(n * 3), simSi = new Uint16Array(n * 4), simSw = new Float32Array(n * 4);
   const index: number[] = [];
   let sd = 21; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
   const down = new THREE.Vector3(0, -1, 0), p = new THREE.Vector3(), nn = new THREE.Vector3(), d = new THREE.Vector3(), sa = new THREE.Vector3(), sb = new THREE.Vector3(), c3 = new THREE.Vector3();
@@ -161,9 +165,9 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
     const head = hy > 0.84, upper = hy > 0.55;
     if (!head && !upper && r() < 0.35) continue;          // denser on hood, shoulders and back, as on a real suit
     const corner = 1 - u - v > Math.max(u, v) ? T.a : u > v ? T.b : T.c;
-    const L = height * (head ? 0.07 + 0.06 * r() : upper ? 0.05 + 0.06 * r() : 0.035 + 0.05 * r());
+    const L = height * (head ? 0.08 + 0.07 * r() : upper ? 0.06 + 0.07 * r() : 0.045 + 0.055 * r());
     const wd = height * (0.012 + 0.01 * r());
-    d.copy(nn).multiplyScalar(head ? 0.35 : 0.55).addScaledVector(down, head ? 0.9 : 0.6).normalize();
+    d.copy(nn).multiplyScalar(0.3).addScaledVector(down, 1).normalize();   // jute hangs: strands start pointing down, the simulation keeps them there
     sa.crossVectors(d, nn); if (sa.lengthSq() < 1e-6) sa.set(1, 0, 0); sa.normalize();
     sb.crossVectors(d, sa).normalize();
     cc.copy(PALETTE[Math.floor(r() * PALETTE.length)]).multiplyScalar(0.75 + 0.5 * r());
@@ -183,7 +187,7 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
           const ao = 0.45 + 0.55 * t;
           col.set([cc.r * ao, cc.g * ao, cc.b * ao], vi * 3);
           for (let j = 0; j < 4; j++) { sIdx[vi * 4 + j] = w.si.getComponent(corner, j); sWt[vi * 4 + j] = w.sw.getComponent(corner, j); }
-          strand.set([L, isTip, phase], vi * 3);
+          strand.set([L, isTip, phase, s], vi * 4);
         }
       }
       for (let row = 0; row < ROWS - 1; row++) {
@@ -191,6 +195,11 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
         index.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
       }
     }
+    // simulation data: root on the skin, rigid tip at the end of the strand, surface normal, skin weights
+    simRoot.set([p.x, p.y, p.z], s * 3);
+    c3.copy(p).addScaledVector(d, L).addScaledVector(down, L * 0.25); simTip.set([c3.x, c3.y, c3.z], s * 3);
+    simNrm.set([nn.x, nn.y, nn.z], s * 3);
+    for (let j = 0; j < 4; j++) { simSi[s * 4 + j] = w.si.getComponent(corner, j); simSw[s * 4 + j] = w.sw.getComponent(corner, j); }
     s++;
   }
   // Back to the source mesh's local space (all source primitives share one node transform and bind matrix).
@@ -207,13 +216,96 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
   g.setAttribute('color', new THREE.BufferAttribute(col.subarray(0, cut * 3), 3));
   g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx.subarray(0, cut * 4), 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(sWt.subarray(0, cut * 4), 4));
-  g.setAttribute('aStrand', new THREE.BufferAttribute(strand.subarray(0, cut * 3), 3)); // packed: WebGPU allows 8 vertex buffers
+  g.setAttribute('aStrand', new THREE.BufferAttribute(strand.subarray(0, cut * 4), 4)); // packed: WebGPU allows 8 vertex buffers
   g.setIndex(index);
   const mesh = new THREE.SkinnedMesh(g, mat);
   mesh.position.copy(ref.position); mesh.quaternion.copy(ref.quaternion); mesh.scale.copy(ref.scale);
   mesh.bind(ref.skeleton, ref.bindMatrix);
   mesh.frustumCulled = false;
-  return mesh;
+  // simulation points into bind space: world (bind pose) -> mesh local -> bindMatrix
+  const toBind = new THREE.Matrix4().multiplyMatrices(ref.bindMatrix, inv), nb = new THREE.Matrix3().setFromMatrix4(toBind);
+  for (let i = 0; i < s; i++) {
+    p.fromArray(simRoot, i * 3).applyMatrix4(toBind).toArray(simRoot, i * 3);
+    p.fromArray(simTip, i * 3).applyMatrix4(toBind).toArray(simTip, i * 3);
+    nn.fromArray(simNrm, i * 3).applyMatrix3(nb).normalize().toArray(simNrm, i * 3);
+  }
+  return { mesh, sim: { n: s, root: simRoot, tip: simTip, nrm: simNrm, si: simSi, sw: simSw } };
+}
+
+/**
+ * Ghillie strand physics: every strand is a pendulum hanging from its root on the skin. Roots and rigid tips are skinned on the CPU
+ * from the skeleton each frame; the free tip falls under gravity, is dragged by the air the rider moves through (plus gusts), keeps its
+ * length, and is pushed back out if it would swing into the body. The tip's offset from its rigid position goes to the GPU in a small
+ * float texture; the vertex shader bends each strand by it (more toward the tip).
+ */
+export class StrandPhysics {
+  readonly tex: THREE.DataTexture; readonly W = 64;
+  private p: Float32Array; private q: Float32Array; private data: Float32Array; private started = false;
+  private bm = new THREE.Matrix4(); private wInv = new THREE.Matrix3(); private m = new THREE.Matrix4();
+  constructor(private sim: StrandSim, private mesh: THREE.SkinnedMesh) {
+    const rows = Math.ceil(sim.n / this.W);
+    this.data = new Float32Array(this.W * rows * 4);
+    this.tex = new THREE.DataTexture(this.data as unknown as BufferSource, this.W, rows, THREE.RGBAFormat, THREE.FloatType);
+    this.tex.needsUpdate = true;
+    this.p = new Float32Array(sim.n * 3); this.q = new Float32Array(sim.n * 3);
+  }
+  /** air: velocity of the air relative to the rider (world units/s). */
+  step(dt: number, air: THREE.Vector3, t: number) {
+    const { sim, mesh } = this, sk = mesh.skeleton, B = sk.boneMatrices!;
+    sk.update();
+    // world = meshWorld * bindInverse * (sum w * boneMatrix) * v'
+    this.m.multiplyMatrices(mesh.matrixWorld, mesh.bindMatrixInverse);
+    const e = this.m.elements;
+    this.wInv.setFromMatrix4(mesh.matrixWorld).invert();
+    const wi = this.wInv.elements;
+    const h = Math.min(dt, 1 / 30), h2 = h * h, damp = Math.pow(0.08, h), G = -26, drag = 3.2;
+    const ax = air.x, ay = air.y, az = air.z;
+    const gust = 0.25 + 0.75 * Math.min(1, Math.hypot(ax, ay, az) / 40);
+    const out = this.data;
+    const skin = (src: Float32Array, i: number, res: number[], w3: boolean) => {
+      const x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
+      let rx = 0, ry = 0, rz = 0;
+      for (let j = 0; j < 4; j++) {
+        const wgt = sim.sw[i * 4 + j]; if (wgt === 0) continue;
+        const o = sim.si[i * 4 + j] * 16;
+        rx += wgt * (B[o] * x + B[o + 4] * y + B[o + 8] * z + (w3 ? B[o + 12] : 0));
+        ry += wgt * (B[o + 1] * x + B[o + 5] * y + B[o + 9] * z + (w3 ? B[o + 13] : 0));
+        rz += wgt * (B[o + 2] * x + B[o + 6] * y + B[o + 10] * z + (w3 ? B[o + 14] : 0));
+      }
+      res[0] = e[0] * rx + e[4] * ry + e[8] * rz + (w3 ? e[12] : 0);
+      res[1] = e[1] * rx + e[5] * ry + e[9] * rz + (w3 ? e[13] : 0);
+      res[2] = e[2] * rx + e[6] * ry + e[10] * rz + (w3 ? e[14] : 0);
+    };
+    const R = [0, 0, 0], Q = [0, 0, 0], N = [0, 0, 0];
+    for (let i = 0; i < sim.n; i++) {
+      skin(sim.root, i, R, true); skin(sim.tip, i, Q, true); skin(sim.nrm, i, N, false);
+      const nl = Math.hypot(N[0], N[1], N[2]) || 1; N[0] /= nl; N[1] /= nl; N[2] /= nl;
+      const L = Math.hypot(Q[0] - R[0], Q[1] - R[1], Q[2] - R[2]);
+      const o = i * 3, p = this.p, q = this.q;
+      if (!this.started) { p[o] = q[o] = Q[0]; p[o + 1] = q[o + 1] = Q[1]; p[o + 2] = q[o + 2] = Q[2]; }
+      // verlet: inertia, gravity, air drag toward the moving air, a flutter that grows with wind
+      const vx = (p[o] - q[o]) / h, vy = (p[o + 1] - q[o + 1]) / h, vz = (p[o + 2] - q[o + 2]) / h;
+      const fl = Math.sin(t * 9 + i * 1.7) * 6 * gust, fl2 = Math.cos(t * 7.3 + i * 2.3) * 6 * gust;
+      const fx = drag * (ax - vx) + fl, fy = G + drag * (ay - vy), fz = drag * (az - vz) + fl2;
+      let nx = p[o] + (p[o] - q[o]) * damp + fx * h2, ny = p[o + 1] + (p[o + 1] - q[o + 1]) * damp + fy * h2, nz = p[o + 2] + (p[o + 2] - q[o + 2]) * damp + fz * h2;
+      // keep length from the root
+      let dx = nx - R[0], dy = ny - R[1], dz = nz - R[2]; let dl = Math.hypot(dx, dy, dz) || 1e-6;
+      dx *= L / dl; dy *= L / dl; dz *= L / dl;
+      // stay outside the body: no further than slightly inside the surface tangent plane
+      const into = dx * N[0] + dy * N[1] + dz * N[2], minOut = 0.08 * L;
+      if (into < minOut) { dx += N[0] * (minOut - into); dy += N[1] * (minOut - into); dz += N[2] * (minOut - into); dl = Math.hypot(dx, dy, dz) || 1e-6; dx *= L / dl; dy *= L / dl; dz *= L / dl; }
+      nx = R[0] + dx; ny = R[1] + dy; nz = R[2] + dz;
+      q[o] = p[o]; q[o + 1] = p[o + 1]; q[o + 2] = p[o + 2];
+      p[o] = nx; p[o + 1] = ny; p[o + 2] = nz;
+      // offset from the rigid tip, into mesh-local units
+      const wx = nx - Q[0], wy = ny - Q[1], wz = nz - Q[2];
+      out[i * 4] = wi[0] * wx + wi[3] * wy + wi[6] * wz;
+      out[i * 4 + 1] = wi[1] * wx + wi[4] * wy + wi[7] * wz;
+      out[i * 4 + 2] = wi[2] * wx + wi[5] * wy + wi[8] * wz;
+    }
+    this.started = true;
+    this.tex.needsUpdate = true;
+  }
 }
 
 export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadows?: boolean } = {}) {
@@ -224,18 +316,20 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
   scene.add(root);
 
   // Uniforms that drive the suit in the shader (vectors are in the strand mesh's local space, per world unit).
-  const uAir = uniform(new THREE.Vector3()), uSide = uniform(new THREE.Vector3()), uGrav = uniform(new THREE.Vector3());
+  let strands: StrandPhysics | null = null;
+  let attachStrandTexture: (tex: THREE.DataTexture) => void = () => {};
   const uDust = uniform(1), uBoost = uniform(0), uTipCol = uniform(new THREE.Color(1, 0.78, 0.45));
 
     const strandMat = new THREE.MeshStandardNodeMaterial({ side: THREE.DoubleSide, roughness: 1, metalness: 0 });
   {
-    const t = uv().y, sa = attribute('aStrand', 'vec3'), L = sa.x, tipA = sa.y, phA = sa.z;
-    const bend = pow(t, float(1.6)).mul(L);
-    const flutter = sin(time.mul(float(7).add(phA)).add(phA.mul(3))).mul(0.25).add(sin(time.mul(13).add(phA.mul(5))).mul(0.1));
-    strandMat.positionNode = positionLocal
-      .add(uAir.mul(bend))
-      .add(uSide.mul(bend.mul(flutter)))
-      .add(uGrav.mul(t.mul(t).mul(L).mul(0.35)));
+    const t = uv().y, sa = attribute('aStrand', 'vec4'), tipA = sa.y, phA = sa.z, idx = sa.w;
+    // the bend from StrandPhysics is wired in once the rider has loaded (attachStrandTexture)
+    attachStrandTexture = (tex: THREE.DataTexture) => {
+      const row = floor(idx.div(64)), col = idx.sub(row.mul(64));
+      const off = textureLoad(tex, ivec2(int(col), int(row))).xyz;   // simulated tip offset
+      strandMat.positionNode = positionLocal.add(off.mul(pow(t, float(1.3))));
+      strandMat.needsUpdate = true;
+    };
     // Three frayed fibres per card: a procedural mask across the card, ragged ends that stop at different lengths.
     const across = sin(uv().x.mul(9.42).add(phA)).abs();
     const fibre = smoothstep(0.25, 0.7, across);
@@ -253,7 +347,11 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
 
   // All-terrain skateboard: only while riding the surface. Its origin is the ground, RIDE_HEIGHT below the body origin.
   const boardRig = makeBoard(); boardRig.setShadow(!!opts.shadows);
-  const board = boardRig.group; board.position.y = -RIDE_H; board.visible = false; root.add(board);
+  // The board hangs from a pivot at deck height so flips and shove-its turn it about its own middle.
+  const PIV = 0.35;
+  const boardPivot = new THREE.Group(); boardPivot.rotation.order = 'YXZ'; boardPivot.position.y = -RIDE_H + PIV; root.add(boardPivot);
+  const board = boardRig.group; board.position.y = -PIV; board.visible = false; boardPivot.add(board);
+  let boardLift = 0, slideK = 0;
 
   // Spectrum scarf (verlet cloth), pinned at the neck.
   const scarfMat = new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide, emissive: 0xffffff, emissiveIntensity: 0.25 });
@@ -302,7 +400,10 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     }
     // world-space height of the figure in the scene's units, before it is posed
     const sbox = new THREE.Box3().setFromObject(scn);
-    ghillie = buildGhillie(skinned, opts.strands ?? 4200, sbox.max.y - sbox.min.y, strandMat);
+    const built = buildGhillie(skinned, opts.strands ?? 4200, sbox.max.y - sbox.min.y, strandMat);
+    ghillie = built.mesh;
+    strands = new StrandPhysics(built.sim, built.mesh);
+    attachStrandTexture(strands.tex);
     ghillie.castShadow = !!opts.shadows;
     skinned[0].parent!.add(ghillie);
     mixer = new THREE.AnimationMixer(scn);
@@ -346,16 +447,20 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
   // ---- two-bone leg IK ----
   const ia = new THREE.Vector3(), ib = new THREE.Vector3(), ic = new THREE.Vector3(), it = new THREE.Vector3(), ik = new THREE.Vector3(), iq = new THREE.Quaternion(), iq2 = new THREE.Quaternion(), iv = new THREE.Vector3(), iw = new THREE.Vector3();
   const ANKLE = 0.24; // ankle above the sole, world units
+  const flatM = new THREE.Matrix4();
+  /** The board's frame without its flip/shuv: root, then the pivot's height (used to place hovering feet). */
+  const rootFlat = () => flatM.copy(root.matrixWorld).multiply(new THREE.Matrix4().makeTranslation(0, boardPivot.position.y - PIV, 0));
   function rotateWorld(o: THREE.Object3D, from: THREE.Vector3, to: THREE.Vector3) {
     iq.setFromUnitVectors(from.normalize(), to.normalize());
     o.getWorldQuaternion(iq2); iq2.premultiply(iq);
     const pq = o.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
     o.quaternion.copy(pq.multiply(iq2)); o.updateMatrixWorld(true);
   }
-  function footIK(leg: Leg, deckZ: number, weight: number) {
+  function footIK(leg: Leg, deckZ: number, weight: number, hover = 0) {
     if (!leg.a || !leg.b || !leg.c) return;
     leg.a.getWorldPosition(ia); leg.b.getWorldPosition(ib); leg.c.getWorldPosition(ic);
-    it.set(0, DECK_TOP + ANKLE, deckZ); board.localToWorld(it);
+    it.set(0, DECK_TOP + ANKLE + hover, deckZ * (1 + hover * 0.3));
+    if (hover > 0) { boardPivot.updateMatrixWorld(true); it.applyMatrix4(rootFlat()); } else board.localToWorld(it);   // flipping: feet stay over where the board was, not on its spinning deck
     it.lerp(ic, 1 - weight);
     const la = ia.distanceTo(ib), lb = ib.distanceTo(ic);
     const dv = iv.copy(it).sub(ia), d = Math.min(la + lb - 1e-3, Math.max(1e-3, dv.length())); dv.normalize();
@@ -398,6 +503,7 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
       const tuck = s.tuck ? 1 : 0;
       target.Skate_Forward = (1 - Math.abs(lean)) * (1 - tuck); target.Skate_LeanRight = Math.max(0, lean) * (1 - tuck); target.Skate_LeanLeft = Math.max(0, -lean) * (1 - tuck);
       target.Skate_Tuck = tuck;
+      if (s.grab) { for (const n in target) target[n] *= 0.2; target.Skate_Tuck = 1; }   // grabbing: crouched down to the board
     }
     else if (riding) target.Crouch_Idle_Loop = 1;
     else target.A_TPose = 1;                                   // gliding: arms and legs spread, turned prone
@@ -412,21 +518,28 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     const pr = glide ? 1 : 0, st = riding && !mocap ? 1.25 : 0, bd = riding ? 1 : 0;   // the mocap skater already stands side-on
     prone += (pr - prone) * k; stance += (st - stance) * k; boardK += (bd - boardK) * Math.min(1, 12 * dt);
     const lean = run && !jumping ? -Math.min(0.22, sp * 0.008) : riding ? 0.12 : 0;
-    root.rotation.set(run ? 0 : (s.grounded ? s.pitch * 0.5 : s.pitch), s.yaw, run ? 0 : -s.roll);
+    root.rotation.set(run ? 0 : (s.grounded ? s.pitch * 0.5 : s.pitch), s.yaw + (run ? 0 : (s.spin ?? 0)), run ? 0 : -s.roll);
     body.rotation.set(-Math.PI / 2 * prone + lean, stance, riding ? s.roll * 0.35 : 0);
     // Standing, the hips sit HIP_H above the soles; on the board the soles stand on the deck.
     body.position.y = riding ? HIP_H - RIDE_H + DECK_TOP : 0;
     board.visible = boardK > 0.05; board.scale.setScalar(Math.max(boardK, 1e-3));
     if (riding) boardRig.roll(sp * dt);
-    board.rotation.x = riding ? s.pitch * 0.5 : 0;   // the root carries half the slope pitch; the board takes the rest, so all four wheels sit on the ground
+    // Board: the root carries half the slope pitch, the pivot the rest (all four wheels on the ground); tricks turn it about its middle.
+    const flipA = (s.trickFlip ?? 0) * Math.PI * 2, shuvA = (s.trickShuv ?? 0) * Math.PI;
+    slideK += ((s.slide ? 1 : 0) - slideK) * Math.min(1, 8 * dt);
+    boardLift += ((s.boardAir ? 0.55 : 0) - boardLift) * Math.min(1, 10 * dt);       // the board comes up to the feet after the pop
+    const manualTilt = (s.manual ?? 0) * 0.24, wobble = s.bail ? Math.sin(t * 30) * 0.25 : 0;
+    const tw = s.tweak ?? { pitch: 0, roll: 0, shifty: 0 };   // caught in the air: the sticks tweak the board (pitch, roll, shifty)
+    boardPivot.rotation.set((riding ? s.pitch * 0.5 : 0) + manualTilt + tw.pitch, shuvA + slideK * 1.1 + tw.shifty, flipA + wobble + tw.roll);
+    boardPivot.position.y = -RIDE_H + PIV + boardLift + Math.abs(manualTilt) * 0.6;
 
     if (mixer) mixer.update(dt);
     // Feet stay on the deck: two-bone IK pulls each foot to its strap (front foot left, regular stance), keeping the knee's bend plane.
     if (riding && mocap && boardK > 0.9) {
       root.updateMatrixWorld(true);
-      const pushing = oneShot === 'Skate_Start';
-      footIK(legs.L, -0.62, 1);
-      if (!pushing) footIK(legs.R, 0.62, 1);
+      const pushing = oneShot === 'Skate_Start', hover = s.feetUp ? 0.55 : 0;
+      footIK(legs.L, -0.62, 1, hover);
+      if (!pushing) footIK(legs.R, 0.62, 1, hover);
     }
 
     // Stardust: lit tips = charge; boosting makes them blaze and flutter.
@@ -440,15 +553,8 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     air.copy(lastPos).sub(root.position).multiplyScalar(1 / Math.max(dt, 1e-4));
     lastPos.copy(root.position);
     if (air.length() > 400) air.setLength(400);
-    if (ghillie) {
-      const sp01 = Math.min(1, air.length() / 60);
-      tmp.copy(air).normalize().multiplyScalar(0.25 + 0.95 * sp01).add(side.set(Math.sin(t * 0.7) * 0.12, 0, Math.cos(t * 0.5) * 0.12));
-      m3.setFromMatrix4(ghillie.matrixWorld).invert();
-      uAir.value.copy(tmp).applyMatrix3(m3);
-      side.set(-air.z, 0, air.x); if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
-      side.normalize().multiplyScalar(0.15 + 0.5 * sp01).add(tmp.set(0, 0.08, 0));
-      uSide.value.copy(side).applyMatrix3(m3);
-      uGrav.value.set(0, -1, 0).applyMatrix3(m3);
+    if (ghillie && strands) {
+      strands.step(dt, air, t);
     }
 
     // Scarf: the spectrum colour, pinned at the neck bone.

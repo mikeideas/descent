@@ -18,6 +18,7 @@ import { stepCarve, tryLand, jump, attach, fallAssist, RIDE_HEIGHT } from './car
 import { biomeAt, progressAt, biomeIndex, type RGB } from './biomes';
 import { createGame, createOrbs } from './game';
 import { createMotes } from './motes';
+import { newTricks, stepTricks, startAir, leanInput, type TrickInput } from './tricks';
 import { makeBoard } from './board';
 import { terrainMaterial, rockMaterial, groundColour, createGroundTiles, boulderGeometry, spireGeometry, coniferGeometry, coniferMaterial, createWaveLips, lipPoint, LIP_END } from './ground';
 import { uniform, pass, uv, vec2, float } from 'three/tsl';
@@ -514,7 +515,7 @@ const read = createInput();
 const AUTO = /auto/.test(location.hash);
 const STILL = /still/.test(location.hash);
 const SIDE = /side/.test(location.hash);   // test hook: camera beside the rider instead of behind // test hook: freeze the rider (screenshots of a spot)
-let prevPitchIn = 0, prevFlare = false, tuckNow = false;
+let prevPitchIn = 0, prevFlare = false, prevSpace = false, tuckNow = false;
 // On foot (E): hop off the board, run, jump, sprint; E near the board gets back on.
 let onFoot = false, footGlide = false, footAir = 0, boosting = false, dust = 1, boostT = 0; const foot = newFoot();
 const dropRig = makeBoard(); dropRig.setShadow(true);
@@ -522,6 +523,8 @@ const dropBoard = dropRig.group; dropBoard.visible = false; dropBoard.rotation.o
 const brd = { x: 0, y: 0, z: 0, yaw: 0, sp: 0 };
 const BOARD_REACH = 11;
 const BOOST_T = 1.1, BOOST_ACC = 42; // seconds, units/s² of surge
+const trk = newTricks();
+let fakie = false, manualT = 0, sliding = false, bailT = 0;
 let airHold = 0, wingsOpen = false, wingsLatch = false, glideLatch = false, barrelT = 0; // wings open only after holding the button in the air; the ground and the fall are the default
 
 // Landscape only: ask for the orientation lock where the browser allows it, otherwise pause behind a rotate prompt.
@@ -537,6 +540,14 @@ addEventListener('resize', syncRotate); addEventListener('orientationchange', sy
 
 const RIDER_R = 1.6;
 /** Landing on the downslope of a bump (steeper than the hill around it) keeps flow: a small speed kick and points. */
+/** Pump: tail stick up or nose stick down, released on the back side of a hill, turns the drop into speed. */
+function pump() {
+  const sp = Math.hypot(flight.vx, flight.vz); if (sp < 1 || !flight.grounded) return;
+  const dx = flight.vx / sp, dz = flight.vz / sp;
+  const local = (heightAt(flight.x + dx * 2, flight.z + dz * 2) - heightAt(flight.x - dx * 2, flight.z - dz * 2)) / 4;
+  const broad = (baseHeightAt(flight.x + dx * 25, flight.z + dz * 25) - baseHeightAt(flight.x - dx * 25, flight.z - dz * 25)) / 50;
+  const k = Math.min(1.08, (sp + (local < broad - 0.08 ? 8 : 2)) / sp); flight.vx *= k; flight.vz *= k;
+}
 function landedOnBack() {
   const sp = Math.hypot(flight.vx, flight.vz); if (sp < 1) return;
   const dx = flight.vx / sp, dz = flight.vz / sp;
@@ -597,6 +608,7 @@ function collide(f: typeof flight) {
 function step(dt: number) {
   if (portrait() || STILL) return;
   const c = read();
+  const tin: TrickInput = { nose: c.left, tail: c.right };      // regular stance: left foot on the nose, right foot on the tail
   if (AUTO && !onFoot) { // test autopilot (#auto): follows the channel so screenshots and demo captures show real riding
     const tx = pathX(flight.z - 70), want = Math.atan2(-(tx - flight.x), 70), err = Math.atan2(Math.sin(want - flight.yaw), Math.cos(want - flight.yaw));
     c.roll = Math.max(-1, Math.min(1, -err * 2.2));
@@ -655,19 +667,35 @@ function step(dt: number) {
   if (!onFoot) {
   if (flight.grounded) {
     wingsOpen = false; airHold = 0; wingsLatch = false;
-    if (c.flare && !prevFlare) { jump(flight); airHold = 0; }   // press to hop off the surface
-    else stepCarve(flight, c.roll, c.pitch > 0.5, dt, heightAt, c.pitch < -0.5); // stick down brakes, stick up tucks for speed
+    // carve: lean with both sticks the same way (or one alone); sticks opposite ways = powerslide (brake)
+    sliding = trk.slide;
+    if ((c.space && !prevSpace) || c.tapHop) { jump(flight); airHold = 0; startAir(trk); }   // easy ollie: HOP button, Space, pad A, or a tap on the right stick
+    else stepCarve(flight, bailT > 0 ? 0 : leanInput(tin), sliding || bailT > 0, dt, heightAt);
   }
   if (!flight.grounded) {
-    airHold = c.flare ? airHold + dt : 0;
-    if (c.flareDouble) wingsLatch = !wingsLatch;      // double tap: squirrel suit stays open (no stardust spent) until you land or double tap again
-    wingsOpen = wingsLatch || airHold > 0.25;         // or hold the button in the air
-    stepFlight(flight, -c.pitch, c.roll, false, dt, wingsOpen);
+    airHold = c.shift ? airHold + dt : 0;
+    if (c.flareDouble) wingsLatch = !wingsLatch;      // double tap (HOP button, right stick, Space): squirrel suit stays open, no stardust, until you land or double tap again
+    wingsOpen = wingsLatch || airHold > 0.25;         // or hold Shift
+    stepFlight(flight, wingsOpen ? -c.pitch : 0, wingsOpen ? c.roll : 0, false, dt, wingsOpen);   // without wings the sticks are feet, not steering
     if (!wingsOpen) fallAssist(flight, heightAt, dt);   // a hop is a hop: snap back down unless you open the wings
     if (tryLand(flight, heightAt)) landedOnBack();
     const rock = heightAt(flight.x, flight.z) + RIDE_HEIGHT; // never pass through terrain
     if (flight.y < rock) flight.y = rock;
   }
+  }
+  // Foot-stick tricks: pops, flips, shove-its, grabs, manuals, catches and bails (src/tricks.ts).
+  if (!onFoot) {
+    tin.grab = !wingsOpen && c.space && !flight.grounded;          // hold HOP / Space / pad A in the air to grab
+    for (const e of stepTricks(trk, wingsOpen ? { nose: { x: 0, y: 0 }, tail: { x: 0, y: 0 } } : tin, flight.grounded, dt)) {
+      if (e.kind === 'pop') { jump(flight, 7.5 + 5.5 * e.power); bus.emit('spectrum', 'updraft'); }
+      else if (e.kind === 'land') { game.trick(e.name.toUpperCase(), e.points, 2); if (Math.round(Math.abs(trk.lastSpin) / Math.PI) % 2) fakie = !fakie; }
+      else if (e.kind === 'pump') pump();
+      else if (e.kind === 'bail') { game.bail(e.why); bailT = 1.0; flight.vx *= 0.35; flight.vz *= 0.35; }
+      else if (e.kind === 'grab') game.trick(e.name.toUpperCase(), 20, 0);
+    }
+    if (flight.grounded && trk.manual) manualT += dt;
+    else if (manualT > 0) { if (manualT > 0.8) game.trick(trk.manual < 0 ? 'NOSE MANUAL' : 'MANUAL', Math.round(45 * manualT), 1); manualT = 0; }
+    if (bailT > 0) bailT -= dt;
   }
   // Boost (BOOST button, a quick tap on the stick, B, or pad B): spends stardust for a surge of speed along the line of travel.
   if (c.boost && boostT <= 0 && dust >= 0.25) {
@@ -691,11 +719,11 @@ function step(dt: number) {
   orbs.update(dt, flight.x, flight.y, flight.z, 4.8, () => {
     if (game.orb()) { dust = Math.min(1, dust + 0.3); const sp = Math.hypot(flight.vx, flight.vz), k = Math.min(1.05, (sp + 3) / Math.max(sp, 1)); flight.vx *= k; flight.vz *= k; } });
   game.update(dt, flight.grounded && !onFoot || onFoot, speedOf(flight), flight.vy, wingsOpen, prog, biomeAt(prog).name, biomeIndex(prog) + 1);
-  prevFlare = c.flare;
+  prevFlare = c.flare; prevSpace = c.space;
   if (c.flare) bus.emit('spectrum', 'updraft');
   else if (c.pitch < -0.5 && prevPitchIn >= -0.5) bus.emit('spectrum', 'dive');
   else if (Math.abs(c.pitch) < 0.2 && Math.abs(c.roll) < 0.2) bus.emit('spectrum', 'rest');
-  prevPitchIn = c.pitch; tuckNow = c.pitch < -0.5;
+  prevPitchIn = c.pitch; tuckNow = false;
   spectrum.update(dt);
 }
 
@@ -734,6 +762,7 @@ function render() {
   }
   being.update({ x: flight.x, y: flight.y, z: flight.z, yaw: flight.yaw, pitch: flight.pitch, roll: flight.roll,
     grounded: onFoot ? !footGlide : flight.grounded || !wingsOpen, speed: speedOf(flight), dust, boost: boosting,
+    trickFlip: onFoot ? 0 : trk.flip, trickShuv: onFoot ? 0 : trk.shuv, spin: onFoot ? 0 : trk.spin + (fakie ? Math.PI : 0), manual: onFoot ? 0 : trk.manual, feetUp: !onFoot && trk.phase === 'air' && !trk.caught, tweak: onFoot ? undefined : trk.tweak, slide: !onFoot && sliding && flight.grounded, grab: onFoot ? '' : trk.grab, bail: bailT > 0,
     foot: onFoot && !footGlide, boardAir: !onFoot && !flight.grounded && !wingsOpen, tuck: !onFoot && tuckNow, phase: foot.phase, stride: Math.min(1, Math.abs(foot.sp) / JOG) * (flight.grounded ? 1 : 0.4), air: onFoot && !footGlide && !flight.grounded }, rdt, spectrum.toRGB());
 
   // Camera: close behind the rider (runner-game framing: the character fills about half the frame height),
