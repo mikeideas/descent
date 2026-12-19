@@ -104,6 +104,13 @@ class Cloth {
         else { a.addScaledVector(this.v, diff); b.addScaledVector(this.v, -diff); }
       }
       for (let i = this.cols; i < n; i++) { this.p.copy(this.pts[i]).applyMatrix4(invM); this.limit(this.p); this.pts[i].copy(this.p).applyMatrix4(M); }
+      // long-range attachment (tether): no point further from its column's pin than its rest distance along the cloth (x1.05),
+      // so fast moves and flips can't stretch the scarf out however hard the air pulls
+      for (let i = this.cols; i < n; i++) {
+        const pin = this.pts[i % this.cols], max = Math.floor(i / this.cols) * this.segL * 1.05;
+        this.v.copy(this.pts[i]).sub(pin); const d = this.v.length();
+        if (d > max) this.pts[i].copy(pin).addScaledVector(this.v, max / d);
+      }
     }
     this.pin(M);
   }
@@ -118,7 +125,8 @@ const PALETTE = [0x5e6a2c, 0x6e5a3a, 0x9c8a62, 0x48502a, 0x7d7d44, 0x52402c, 0xb
 
 /** Build the ghillie: strand cards scattered over the mannequin's skin in its bind pose, skinned to the same bones. */
 /** Per-strand data for the CPU strand simulation, in skeleton bind space (bindMatrix applied), plus the skin weights of each root. */
-export interface StrandSim { n: number; root: Float32Array; tip: Float32Array; nrm: Float32Array; si: Uint16Array; sw: Float32Array }
+export interface StrandSim { n: number; root: Float32Array; mid: Float32Array; tip: Float32Array; nrm: Float32Array; si: Uint16Array; sw: Float32Array }
+export const GUIDE_EVERY = 6;   // one simulated guide strand per clump of about six
 function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, mat: THREE.Material): { mesh: THREE.SkinnedMesh; sim: StrandSim } {
   // Gather every triangle in world space (bind pose) with its area, normal and the skin data of its corners.
   type Tri = { a: number; b: number; c: number; m: number };
@@ -141,10 +149,11 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
   });
   let minY = Infinity; for (const w of W) for (const p of w.pos) minY = Math.min(minY, p.y);
 
-  const ROWS = 4, VPS = ROWS * 4;                       // two crossed cards, ROWS rows of 2 vertices each
+  const ROWS = 5, VPS = ROWS * 4;                       // two crossed cards, ROWS rows of 2 vertices each (5 rows so the strand can curve)
   const n = count, V = n * VPS;
   const pos = new Float32Array(V * 3), nor = new Float32Array(V * 3), uvs = new Float32Array(V * 2), col = new Float32Array(V * 3);
   const sIdx = new Uint16Array(V * 4), sWt = new Float32Array(V * 4), strand = new Float32Array(V * 4); // length, tip threshold, phase, strand index
+  const simMid = new Float32Array(n * 3), strandCol = new Float32Array(n * 3);
   const simRoot = new Float32Array(n * 3), simTip = new Float32Array(n * 3), simNrm = new Float32Array(n * 3), simSi = new Uint16Array(n * 4), simSw = new Float32Array(n * 4);
   const index: number[] = [];
   let sd = 21; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
@@ -170,7 +179,7 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
     d.copy(nn).multiplyScalar(0.3).addScaledVector(down, 1).normalize();   // jute hangs: strands start pointing down, the simulation keeps them there
     sa.crossVectors(d, nn); if (sa.lengthSq() < 1e-6) sa.set(1, 0, 0); sa.normalize();
     sb.crossVectors(d, sa).normalize();
-    cc.copy(PALETTE[Math.floor(r() * PALETTE.length)]).multiplyScalar(0.75 + 0.5 * r());
+    cc.copy(PALETTE[Math.floor(r() * PALETTE.length)]).multiplyScalar(0.75 + 0.5 * r()); strandCol.set([cc.r, cc.g, cc.b], s * 3);
     const isTip = r() < 0.12 ? r() : 2, phase = r() * 6.28;
     const base = s * VPS;
     for (let card = 0; card < 2; card++) {
@@ -198,9 +207,27 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
     // simulation data: root on the skin, rigid tip at the end of the strand, surface normal, skin weights
     simRoot.set([p.x, p.y, p.z], s * 3);
     c3.copy(p).addScaledVector(d, L).addScaledVector(down, L * 0.25); simTip.set([c3.x, c3.y, c3.z], s * 3);
+    c3.copy(p).addScaledVector(d, L * 0.5).addScaledVector(down, L * 0.0625); simMid.set([c3.x, c3.y, c3.z], s * 3);
     simNrm.set([nn.x, nn.y, nn.z], s * 3);
     for (let j = 0; j < 4; j++) { simSi[s * 4 + j] = w.si.getComponent(corner, j); simSw[s * 4 + j] = w.sw.getComponent(corner, j); }
     s++;
+  }
+  // Clumps: every GUIDE_EVERY-th strand is a simulated guide; every strand follows its nearest guide (TressFX-style follow strands),
+  // and takes half its colour, so the suit reads as layered clumps rather than an even fuzz.
+  const G = Math.ceil(s / GUIDE_EVERY), guideOf = new Int32Array(s);
+  for (let i = 0; i < s; i++) {
+    let best = 0, bd = Infinity;
+    for (let g2 = 0; g2 < G; g2++) {
+      const j = g2 * GUIDE_EVERY, dx = simRoot[i * 3] - simRoot[j * 3], dy = simRoot[i * 3 + 1] - simRoot[j * 3 + 1], dz = simRoot[i * 3 + 2] - simRoot[j * 3 + 2], dd = dx * dx + dy * dy + dz * dz;
+      if (dd < bd) { bd = dd; best = g2; }
+    }
+    guideOf[i] = best;
+    const gj = best * GUIDE_EVERY;
+    for (let v = i * VPS; v < (i + 1) * VPS; v++) {
+      strand[v * 4 + 3] = best;
+      const ao = 0.45 + 0.55 * uvs[v * 2 + 1];
+      for (let k = 0; k < 3; k++) col[v * 3 + k] = col[v * 3 + k] * 0.5 + strandCol[gj * 3 + k] * ao * 0.5;
+    }
   }
   // Back to the source mesh's local space (all source primitives share one node transform and bind matrix).
   const ref = src[0], inv = new THREE.Matrix4().copy(ref.matrixWorld).invert(), m3 = new THREE.Matrix3().setFromMatrix4(ref.matrixWorld).transpose();
@@ -224,44 +251,79 @@ function buildGhillie(src: THREE.SkinnedMesh[], count: number, height: number, m
   mesh.frustumCulled = false;
   // simulation points into bind space: world (bind pose) -> mesh local -> bindMatrix
   const toBind = new THREE.Matrix4().multiplyMatrices(ref.bindMatrix, inv), nb = new THREE.Matrix3().setFromMatrix4(toBind);
-  for (let i = 0; i < s; i++) {
-    p.fromArray(simRoot, i * 3).applyMatrix4(toBind).toArray(simRoot, i * 3);
-    p.fromArray(simTip, i * 3).applyMatrix4(toBind).toArray(simTip, i * 3);
-    nn.fromArray(simNrm, i * 3).applyMatrix3(nb).normalize().toArray(simNrm, i * 3);
+  const gRoot = new Float32Array(G * 3), gMid = new Float32Array(G * 3), gTip = new Float32Array(G * 3), gNrm = new Float32Array(G * 3), gSi = new Uint16Array(G * 4), gSw = new Float32Array(G * 4);
+  for (let g2 = 0; g2 < G; g2++) {
+    const i = g2 * GUIDE_EVERY;
+    p.fromArray(simRoot, i * 3).applyMatrix4(toBind).toArray(gRoot, g2 * 3);
+    p.fromArray(simMid, i * 3).applyMatrix4(toBind).toArray(gMid, g2 * 3);
+    p.fromArray(simTip, i * 3).applyMatrix4(toBind).toArray(gTip, g2 * 3);
+    nn.fromArray(simNrm, i * 3).applyMatrix3(nb).normalize().toArray(gNrm, g2 * 3);
+    gSi.set(simSi.subarray(i * 4, i * 4 + 4), g2 * 4); gSw.set(simSw.subarray(i * 4, i * 4 + 4), g2 * 4);
   }
-  return { mesh, sim: { n: s, root: simRoot, tip: simTip, nrm: simNrm, si: simSi, sw: simSw } };
+  return { mesh, sim: { n: G, root: gRoot, mid: gMid, tip: gTip, nrm: gNrm, si: gSi, sw: gSw } };
 }
 
 /**
- * Ghillie strand physics: every strand is a pendulum hanging from its root on the skin. Roots and rigid tips are skinned on the CPU
- * from the skeleton each frame; the free tip falls under gravity, is dragged by the air the rider moves through (plus gusts), keeps its
- * length, and is pushed back out if it would swing into the body. The tip's offset from its rigid position goes to the GPU in a small
- * float texture; the vertex shader bends each strand by it (more toward the tip).
+ * Ghillie strand physics, after the techniques of open-source hair and cloth solvers (TressFX, Unity Demo Team Hair, MagicaCloth,
+ * VRM spring bones, Ten Minute Physics): one simulated GUIDE strand per clump, three points each (skinned root, free middle, free tip).
+ *  - Inertia limit: the strands only feel a capped share of the rider's own movement and turning (the rest is carried rigidly),
+ *    so speed, flips and spins never fling them out; a teleport snaps them back to the pose.
+ *  - Two substeps of verlet with decay; gravity; air drag only ACROSS each segment (strands lying along the wind stop flapping) plus gusts.
+ *  - Follow-the-leader length constraints root -> middle -> tip: the motion ripples down the strand with a lag (follow-through).
+ *  - Shape: a gentle pull toward the rest pose near the root (it keeps its puff), almost none at the tip (gravity wins).
+ *  - Max distance from the skinned pose, and a backstop so no point goes under the skin.
+ * Each guide's middle and tip offsets go to a float texture (2 texels per guide); the vertex shader bends every strand of the clump
+ * along a curve through those offsets.
  */
 export class StrandPhysics {
   readonly tex: THREE.DataTexture; readonly W = 64;
-  private p: Float32Array; private q: Float32Array; private data: Float32Array; private started = false;
-  private bm = new THREE.Matrix4(); private wInv = new THREE.Matrix3(); private m = new THREE.Matrix4();
+  private st: Float32Array;   // per guide: mid p(3) q(3), tip p(3) q(3)
+  private data: Float32Array; private started = false;
+  private m = new THREE.Matrix4(); private wInv = new THREE.Matrix3();
+  private prevRoot = new THREE.Matrix4(); private dM = new THREE.Matrix4(); private tq = new THREE.Quaternion();
+  private tq2 = new THREE.Quaternion(); private ts = new THREE.Vector3(); private tp = new THREE.Vector3();
+  static INERTIA = 0.6; static SPEED_CAP = 15; static TURN_CAP = 9.4;   // share of the rider's motion felt; caps in units/s and rad/s
   constructor(private sim: StrandSim, private mesh: THREE.SkinnedMesh) {
-    const rows = Math.ceil(sim.n / this.W);
+    const rows = Math.ceil(sim.n * 2 / this.W);
     this.data = new Float32Array(this.W * rows * 4);
     this.tex = new THREE.DataTexture(this.data as unknown as BufferSource, this.W, rows, THREE.RGBAFormat, THREE.FloatType);
     this.tex.needsUpdate = true;
-    this.p = new Float32Array(sim.n * 3); this.q = new Float32Array(sim.n * 3);
+    this.st = new Float32Array(sim.n * 12);
   }
-  /** air: velocity of the air relative to the rider (world units/s). */
-  step(dt: number, air: THREE.Vector3, t: number) {
-    const { sim, mesh } = this, sk = mesh.skeleton, B = sk.boneMatrices!;
+  /** air: velocity of the air relative to the rider (world units/s). frame: the rider's root (its motion is what the strands inherit). */
+  step(dt: number, air: THREE.Vector3, t: number, frame: THREE.Object3D) {
+    const { sim, mesh, st } = this, sk = mesh.skeleton, B = sk.boneMatrices!;
     sk.update();
-    // world = meshWorld * bindInverse * (sum w * boneMatrix) * v'
     this.m.multiplyMatrices(mesh.matrixWorld, mesh.bindMatrixInverse);
     const e = this.m.elements;
     this.wInv.setFromMatrix4(mesh.matrixWorld).invert();
     const wi = this.wInv.elements;
-    const h = Math.min(dt, 1 / 30), h2 = h * h, damp = Math.pow(0.08, h), G = -26, drag = 3.2;
-    const ax = air.x, ay = air.y, az = air.z;
-    const gust = 0.25 + 0.75 * Math.min(1, Math.hypot(ax, ay, az) / 40);
-    const out = this.data;
+    // --- inertia limit: carry particles rigidly with the part of the rider's motion they should not feel ---
+    const h = Math.min(dt, 1 / 30);
+    let carry: THREE.Matrix4 | null = null, snap = !this.started;
+    if (this.started) {
+      this.dM.multiplyMatrices(frame.matrixWorld, this.prevRoot.clone().invert());   // the rider's rigid motion since last frame
+      this.dM.decompose(this.tp, this.tq, this.ts);
+      const pivot = new THREE.Vector3().setFromMatrixPosition(this.prevRoot);
+      // translation of the root this frame
+      const rootNow = new THREE.Vector3().setFromMatrixPosition(frame.matrixWorld), dPos = rootNow.clone().sub(pivot);
+      const angle = 2 * Math.acos(Math.min(1, Math.abs(this.tq.w)));
+      if (dPos.length() > 30 || angle > 1.05) snap = true;   // teleport or a huge snap turn: reset to the pose
+      else {
+        const feltPos = dPos.clone().multiplyScalar(StrandPhysics.INERTIA); if (feltPos.length() > StrandPhysics.SPEED_CAP * h) feltPos.setLength(StrandPhysics.SPEED_CAP * h);
+        const feltAng = Math.min(angle * StrandPhysics.INERTIA, StrandPhysics.TURN_CAP * h), keep = angle > 1e-6 ? 1 - feltAng / angle : 1;
+        this.tq2.identity().slerp(this.tq, keep);                                   // the rotation that is carried rigidly
+        carry = new THREE.Matrix4().makeTranslation(-pivot.x, -pivot.y, -pivot.z)
+          .premultiply(new THREE.Matrix4().makeRotationFromQuaternion(this.tq2))
+          .premultiply(new THREE.Matrix4().makeTranslation(pivot.x + dPos.x - feltPos.x, pivot.y + dPos.y - feltPos.y, pivot.z + dPos.z - feltPos.z));
+      }
+    }
+    this.prevRoot.copy(frame.matrixWorld);
+    const ce = carry ? carry.elements : null;
+    const xf = (o: number) => { if (!ce) return; const x = st[o], y = st[o + 1], z = st[o + 2];
+      st[o] = ce[0] * x + ce[4] * y + ce[8] * z + ce[12]; st[o + 1] = ce[1] * x + ce[5] * y + ce[9] * z + ce[13]; st[o + 2] = ce[2] * x + ce[6] * y + ce[10] * z + ce[14]; };
+    const SUB = 2, hs = h / SUB, hs2 = hs * hs, decay = Math.exp(-1.5 * hs), G = -26, drag = 3.0;
+    const ax = air.x, ay = air.y, az = air.z, wind = Math.min(1, Math.hypot(ax, ay, az) / 40);
     const skin = (src: Float32Array, i: number, res: number[], w3: boolean) => {
       const x = src[i * 3], y = src[i * 3 + 1], z = src[i * 3 + 2];
       let rx = 0, ry = 0, rz = 0;
@@ -276,32 +338,58 @@ export class StrandPhysics {
       res[1] = e[1] * rx + e[5] * ry + e[9] * rz + (w3 ? e[13] : 0);
       res[2] = e[2] * rx + e[6] * ry + e[10] * rz + (w3 ? e[14] : 0);
     };
-    const R = [0, 0, 0], Q = [0, 0, 0], N = [0, 0, 0];
+    const R = [0, 0, 0], QM = [0, 0, 0], QT = [0, 0, 0], N = [0, 0, 0];
+    const out = this.data;
     for (let i = 0; i < sim.n; i++) {
-      skin(sim.root, i, R, true); skin(sim.tip, i, Q, true); skin(sim.nrm, i, N, false);
+      skin(sim.root, i, R, true); skin(sim.mid, i, QM, true); skin(sim.tip, i, QT, true); skin(sim.nrm, i, N, false);
       const nl = Math.hypot(N[0], N[1], N[2]) || 1; N[0] /= nl; N[1] /= nl; N[2] /= nl;
-      const L = Math.hypot(Q[0] - R[0], Q[1] - R[1], Q[2] - R[2]);
-      const o = i * 3, p = this.p, q = this.q;
-      if (!this.started) { p[o] = q[o] = Q[0]; p[o + 1] = q[o + 1] = Q[1]; p[o + 2] = q[o + 2] = Q[2]; }
-      // verlet: inertia, gravity, air drag toward the moving air, a flutter that grows with wind
-      const vx = (p[o] - q[o]) / h, vy = (p[o + 1] - q[o + 1]) / h, vz = (p[o + 2] - q[o + 2]) / h;
-      const fl = Math.sin(t * 9 + i * 1.7) * 6 * gust, fl2 = Math.cos(t * 7.3 + i * 2.3) * 6 * gust;
-      const fx = drag * (ax - vx) + fl, fy = G + drag * (ay - vy), fz = drag * (az - vz) + fl2;
-      let nx = p[o] + (p[o] - q[o]) * damp + fx * h2, ny = p[o + 1] + (p[o + 1] - q[o + 1]) * damp + fy * h2, nz = p[o + 2] + (p[o + 2] - q[o + 2]) * damp + fz * h2;
-      // keep length from the root
-      let dx = nx - R[0], dy = ny - R[1], dz = nz - R[2]; let dl = Math.hypot(dx, dy, dz) || 1e-6;
-      dx *= L / dl; dy *= L / dl; dz *= L / dl;
-      // stay outside the body: no further than slightly inside the surface tangent plane
-      const into = dx * N[0] + dy * N[1] + dz * N[2], minOut = 0.08 * L;
-      if (into < minOut) { dx += N[0] * (minOut - into); dy += N[1] * (minOut - into); dz += N[2] * (minOut - into); dl = Math.hypot(dx, dy, dz) || 1e-6; dx *= L / dl; dy *= L / dl; dz *= L / dl; }
-      nx = R[0] + dx; ny = R[1] + dy; nz = R[2] + dz;
-      q[o] = p[o]; q[o + 1] = p[o + 1]; q[o + 2] = p[o + 2];
-      p[o] = nx; p[o + 1] = ny; p[o + 2] = nz;
-      // offset from the rigid tip, into mesh-local units
-      const wx = nx - Q[0], wy = ny - Q[1], wz = nz - Q[2];
-      out[i * 4] = wi[0] * wx + wi[3] * wy + wi[6] * wz;
-      out[i * 4 + 1] = wi[1] * wx + wi[4] * wy + wi[7] * wz;
-      out[i * 4 + 2] = wi[2] * wx + wi[5] * wy + wi[8] * wz;
+      const L1 = Math.hypot(QM[0] - R[0], QM[1] - R[1], QM[2] - R[2]), L2 = Math.hypot(QT[0] - QM[0], QT[1] - QM[1], QT[2] - QM[2]), L = L1 + L2;
+      const o = i * 12;
+      if (snap) { for (let k = 0; k < 3; k++) { st[o + k] = st[o + 3 + k] = QM[k]; st[o + 6 + k] = st[o + 9 + k] = QT[k]; } continue; }
+      xf(o); xf(o + 3); xf(o + 6); xf(o + 9);
+      for (let sub = 0; sub < SUB; sub++) {
+        // integrate middle (o) and tip (o+6): inertia with decay, gravity, cross-wind drag, gusts
+        for (const [pp, anchorIdx] of [[o, -1], [o + 6, o]] as const) {
+          const qx = pp + 3;
+          const vx = (st[pp] - st[qx]) / hs, vy = (st[pp + 1] - st[qx + 1]) / hs, vz = (st[pp + 2] - st[qx + 2]) / hs;
+          // segment direction (from the point it hangs from)
+          const sx0 = anchorIdx < 0 ? R[0] : st[anchorIdx], sy0 = anchorIdx < 0 ? R[1] : st[anchorIdx + 1], sz0 = anchorIdx < 0 ? R[2] : st[anchorIdx + 2];
+          let dx = st[pp] - sx0, dy = st[pp + 1] - sy0, dz = st[pp + 2] - sz0; const dl = Math.hypot(dx, dy, dz) || 1; dx /= dl; dy /= dl; dz /= dl;
+          let rx = ax - vx, ry = ay - vy, rz = az - vz; const along = rx * dx + ry * dy + rz * dz; rx -= along * dx; ry -= along * dy; rz -= along * dz;   // only across the segment
+          const gust = Math.sin(t * 2.1 + i * 0.37) * 0.5 + 0.5, fl = (Math.sin(t * 9 + i * 1.7) * 5 + 3 * gust) * (0.3 + wind), fl2 = Math.cos(t * 7.3 + i * 2.3) * 5 * (0.3 + wind);
+          const fx = drag * rx + fl, fy = G + drag * ry, fz = drag * rz + fl2;
+          const nx = st[pp] + (st[pp] - st[qx]) * decay + fx * hs2, ny = st[pp + 1] + (st[pp + 1] - st[qx + 1]) * decay + fy * hs2, nz = st[pp + 2] + (st[pp + 2] - st[qx + 2]) * decay + fz * hs2;
+          st[qx] = st[pp]; st[qx + 1] = st[pp + 1]; st[qx + 2] = st[pp + 2];
+          // clamp the step (TressFX position-delta clamp)
+          let mx = nx - st[pp], my = ny - st[pp + 1], mz = nz - st[pp + 2]; const ml = Math.hypot(mx, my, mz), cap = 0.15 * L;
+          if (ml > cap) { mx *= cap / ml; my *= cap / ml; mz *= cap / ml; }
+          st[pp] += mx; st[pp + 1] += my; st[pp + 2] += mz;
+        }
+        // shape (strong near the root, weak at the tip), max distance from the pose, backstop, follow-the-leader length
+        const constrain = (pp: number, Q: number[], kShape: number, maxD: number) => {
+          st[pp] += (Q[0] - st[pp]) * kShape; st[pp + 1] += (Q[1] - st[pp + 1]) * kShape; st[pp + 2] += (Q[2] - st[pp + 2]) * kShape;
+          let dx = st[pp] - Q[0], dy = st[pp + 1] - Q[1], dz = st[pp + 2] - Q[2]; const d = Math.hypot(dx, dy, dz);
+          if (d > maxD) { dx *= maxD / d; dy *= maxD / d; dz *= maxD / d; st[pp] = Q[0] + dx; st[pp + 1] = Q[1] + dy; st[pp + 2] = Q[2] + dz; }
+          const into = (st[pp] - R[0]) * N[0] + (st[pp + 1] - R[1]) * N[1] + (st[pp + 2] - R[2]) * N[2], min = 0.05 * L;
+          if (into < min) { st[pp] += N[0] * (min - into); st[pp + 1] += N[1] * (min - into); st[pp + 2] += N[2] * (min - into); }
+        };
+        constrain(o, QM, 0.3, 0.25 * L); constrain(o + 6, QT, 0.04, 0.6 * L);
+        const ftl = (pp: number, ax0: number, ay0: number, az0: number, len: number) => {
+          const dx = st[pp] - ax0, dy = st[pp + 1] - ay0, dz = st[pp + 2] - az0, d = Math.hypot(dx, dy, dz) || 1e-6, k = 1 - len / d;
+          const cx = dx * k, cy = dy * k, cz = dz * k;
+          st[pp] -= cx; st[pp + 1] -= cy; st[pp + 2] -= cz;
+          st[pp + 3] -= cx * 0.85; st[pp + 4] -= cy * 0.85; st[pp + 5] -= cz * 0.85;   // FTL velocity correction (keeps energy from building up)
+        };
+        ftl(o, R[0], R[1], R[2], L1); ftl(o + 6, st[o], st[o + 1], st[o + 2], L2);
+      }
+      // offsets from the rigid pose, into mesh-local units: texel 2i = middle, 2i+1 = tip (w = guide length)
+      for (const [pp, Q, tx] of [[o, QM, i * 2], [o + 6, QT, i * 2 + 1]] as const) {
+        const wx = st[pp] - Q[0], wy = st[pp + 1] - Q[1], wz = st[pp + 2] - Q[2];
+        out[tx * 4] = wi[0] * wx + wi[3] * wy + wi[6] * wz;
+        out[tx * 4 + 1] = wi[1] * wx + wi[4] * wy + wi[7] * wz;
+        out[tx * 4 + 2] = wi[2] * wx + wi[5] * wy + wi[8] * wz;
+        out[tx * 4 + 3] = L;
+      }
     }
     this.started = true;
     this.tex.needsUpdate = true;
@@ -325,9 +413,12 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     const t = uv().y, sa = attribute('aStrand', 'vec4'), tipA = sa.y, phA = sa.z, idx = sa.w;
     // the bend from StrandPhysics is wired in once the rider has loaded (attachStrandTexture)
     attachStrandTexture = (tex: THREE.DataTexture) => {
-      const row = floor(idx.div(64)), col = idx.sub(row.mul(64));
-      const off = textureLoad(tex, ivec2(int(col), int(row))).xyz;   // simulated tip offset
-      strandMat.positionNode = positionLocal.add(off.mul(pow(t, float(1.3))));
+      const i2 = idx.mul(2), row = floor(i2.div(64)), col = i2.sub(row.mul(64));
+      const mid = textureLoad(tex, ivec2(int(col), int(row))), tip = textureLoad(tex, ivec2(int(col).add(1), int(row)));
+      const k = sa.x.div(tip.w.max(1e-4));                                   // this strand's length over its guide's
+      // curve through 0 at the root, the guide's middle offset at t=0.5 and its tip offset at t=1
+      const off = mid.xyz.mul(4).sub(tip.xyz).mul(t).add(tip.xyz.mul(2).sub(mid.xyz.mul(4)).mul(t.mul(t)));
+      strandMat.positionNode = positionLocal.add(off.mul(k));
       strandMat.needsUpdate = true;
     };
     // Three frayed fibres per card: a procedural mask across the card, ragged ends that stop at different lengths.
@@ -337,6 +428,7 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     strandMat.colorNode = vertexColor().mul(fibre.mul(0.45).add(0.85));
     strandMat.opacityNode = fibre.mul(ragged);
     strandMat.alphaTest = 0.5;
+    strandMat.alphaToCoverage = true;   // soft strand edges under MSAA, no sorting
     const lit = step(tipA, uDust).mul(smoothstep(0.8, 1.0, t));
     // jute is translucent: a little light always comes through the strands, so the suit never goes pitch black on its shadow side
     strandMat.emissiveNode = vertexColor().rgb.mul(0.22).add(vec3(uTipCol).mul(lit).mul(float(0.55).add(uBoost.mul(sin(time.mul(30).add(phA.mul(9))).mul(0.8).add(1.4)))));
@@ -554,7 +646,7 @@ export function createBeing(scene: THREE.Scene, opts: { strands?: number; shadow
     lastPos.copy(root.position);
     if (air.length() > 400) air.setLength(400);
     if (ghillie && strands) {
-      strands.step(dt, air, t);
+      strands.step(dt, air, t, root);
     }
 
     // Scarf: the spectrum colour, pinned at the neck bone.
