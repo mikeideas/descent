@@ -43,4 +43,13 @@ describe('body motion', () => {
     expect(timeToGround(0, 3)).toBeCloseTo(6 / 9.81, 3);
     expect(timeToGround(0.5, 0)).toBeCloseTo(Math.sqrt(1 / 9.81), 3);
   });
+  it('joint springs: braking tips the torso forward, a landing folds the back and throws the arms down', () => {
+    const s = newSkater(); s.vz = -5; const m = newMotion(); m.pvz = -5;
+    for (let i = 0; i < 30; i++) { stepSkater(s, I({ brake: true }), dt); stepMotion(m, s, [], dt); }
+    expect(m.lagZ).toBeLessThan(-0.05);                 // rolling toward -z, the torso tips toward -z
+    const l = newSkater(); const ml = newMotion(); l.grounded = false; l.y = 0.3; l.vy = -3; ml.pvy = -3;
+    let maxFold = 0, maxDrop = 0;
+    for (let i = 0; i < 40; i++) { stepSkater(l, I(), dt); stepMotion(ml, l, [], dt); maxFold = Math.max(maxFold, ml.fold); maxDrop = Math.max(maxDrop, ml.drop); }
+    expect(maxFold).toBeGreaterThan(0.12); expect(maxDrop).toBeGreaterThan(0.25);
+  });
 });

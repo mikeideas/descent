@@ -171,7 +171,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       const m = p.m;
       const yaw = sg * (Math.PI / 2) + sg * 0.17;
       body.quaternion.setFromAxisAngle(Z, p.lean * 0.8).multiply(q1.setFromAxisAngle(Y, yaw));   // lean with the board's roll
-      body.position.set(0, DECK.TOP - 0.17 - m.crouch + m.tuck * 0.15, 0);   // knees always bent; hips come up a little with the tuck
+      body.position.set(0, DECK.TOP - 0.21 - m.crouch + m.tuck * 0.15, 0);   // knees always bent; hips come up a little with the tuck
       root.updateMatrixWorld(true);
       root.getWorldQuaternion(q1);
       vU.set(0, 1, 0).applyQuaternion(q1);
@@ -185,19 +185,29 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       turnWorld(spine3, vU, sg * 0.35 + m.twist * sg);          // chest opens toward the nose; leads a spin
       turnWorld(neck, vU, sg * 0.7 - m.twist * sg * 0.5);       // look down the line over the front shoulder
       turnWorld(head, bendAxis, m.head - m.spine * 0.75);       // eyes stay near level as the back bends
+      // joint springs: the torso tips the way inertia throws it, the fold adds to the bend; the head counters to keep the eyes steady
+      const lagAng = Math.hypot(m.lagX, m.lagZ);
+      if (lagAng > 1e-4) {
+        const lagAxis = new THREE.Vector3(0, 1, 0).cross(new THREE.Vector3(m.lagX, 0, m.lagZ).normalize()).normalize();
+        turnWorld(spine1, lagAxis, lagAng * 0.55); turnWorld(spine3, lagAxis, lagAng * 0.45); turnWorld(head, lagAxis, -lagAng * 0.7);
+      }
+      turnWorld(spine1, bendAxis, m.fold * 0.6); turnWorld(spine3, bendAxis, m.fold * 0.4); turnWorld(head, bendAxis, -m.fold * 0.6);
       // arms: a blend of hanging, swung up (pop), out (balance) and drawn back (wind-up), seesawed by the sway
       for (const side of [1, -1]) {
         const arm = side > 0 ? arms.L : arms.R;
         const out = new THREE.Vector3().copy(vN).multiplyScalar(side * sg);   // the arm's own side, along the board
         const ua = new THREE.Vector3()
-          .addScaledVector(vU, -1).addScaledVector(out, 0.28).addScaledVector(vF, 0.12)                       // hang
+          .addScaledVector(vU, -1).addScaledVector(out, side * sg > 0 ? 0.36 : 0.26).addScaledVector(vF, side * sg > 0 ? 0.2 : -0.06)   // hang: front arm a little forward, back arm a little behind
           .addScaledVector(vU, m.armUp * 0.95).addScaledVector(vF, m.armUp * 0.55).addScaledVector(out, m.armUp * 0.9)   // swing up
           .addScaledVector(out, m.armOut * 1.1).addScaledVector(vU, m.armOut * 0.15).addScaledVector(vF, m.armOut * 0.15)                          // out
           .addScaledVector(vF, -m.armBack * 0.9).addScaledVector(out, m.armBack * 0.2);                       // back
         ua.applyAxisAngle(vF, m.sway * side * sg * 0.6).normalize();
+        { const ax = new THREE.Vector3().crossVectors(ua, vU); if (ax.lengthSq() > 1e-6) ua.applyAxisAngle(ax.normalize(), -m.drop * 0.6).normalize(); }   // thrown down / up by jolts
         aimBone(arm.a, arm.b, ua);
-        const bend = 0.3 + 0.2 * m.armUp + 0.15 * m.armBack - 0.05 * m.armOut;   // elbow: straighter when the arms are out
-        const fa = ua.clone().lerp(new THREE.Vector3().copy(vF).addScaledVector(vU, 0.3).normalize(), Math.min(0.8, bend)).normalize();
+        const bend = 0.22 + 0.25 * m.armUp + 0.1 * m.armBack - 0.08 * m.armOut;   // elbow: straighter when the arms are out
+        // forearm: relaxed, hanging a little forward of the upper arm (down-forward), lifting only when the arm swings up
+        const relax = new THREE.Vector3().copy(vF).multiplyScalar(0.45).addScaledVector(vU, -1 + 1.3 * m.armUp).normalize();
+        const fa = ua.clone().lerp(relax, Math.min(0.6, bend)).normalize();
         aimBone(arm.b, arm.c, fa);
       }
       // feet: board space -> world (the board's own frame unless the foot is off the deck)

@@ -22,13 +22,21 @@ export interface Motion {
   impact: number;                      // 0..1 last landing's force, decays
   popT: number;                        // time since the pop (s), large when not popping
   wobble: number; wobbleV: number;     // board wobble after a sketchy landing (rad)
+  // ---- the joint-spring layer (secondary motion, like an active ragdoll): the body's inertia against the board's acceleration ----
+  lagX: number; lagZ: number; lagVX: number; lagVZ: number;   // torso tip in world x / z (rad): it leans the way it is thrown
+  fold: number; foldV: number;         // extra forward fold of the spine from vertical jolts (rad)
+  drop: number; dropV: number;         // arms thrown down (+) or up (-) by vertical jolts (rad)
+  pvx: number; pvy: number; pvz: number;   // last velocity, for the acceleration
 }
 
 export const newMotion = (): Motion => ({
   crouch: 0.04, crouchV: 0, tuck: 0, spine: 0.15, head: 0.1, armUp: 0, armOut: 0, armBack: 0, sway: 0, swayV: 0,
   twist: 0, impact: 0, popT: 9, wobble: 0, wobbleV: 0,
+  lagX: 0, lagZ: 0, lagVX: 0, lagVZ: 0, fold: 0, foldV: 0, drop: 0, dropV: 0, pvx: 0, pvy: 0, pvz: 0,
 });
 
+/** Joint springs: torso k 80 (about 1.4 Hz) slightly under-damped; arms looser. GAIN: rad/s per m/s of velocity change. */
+export const LAG = { K: 80, C: 2 * 0.42 * Math.sqrt(80), GAIN: 3.7, FOLD: 0.75, DROP: 1.3, KA: 60, CA: 2 * 0.35 * Math.sqrt(60) };
 const K = 260, DAMP = 2 * 0.55 * Math.sqrt(K);     // hip spring: stiff, slightly under-damped (a small bounce)
 const ease = (cur: number, want: number, rate: number, dt: number) => cur + (want - cur) * Math.min(1, rate * dt);
 
@@ -86,6 +94,19 @@ export function stepMotion(m: Motion, s: Skater, ev: MotionEvent[], dt: number) 
   m.swayV += (60 * (swayWant - m.sway) - 7 * m.swayV) * dt; m.sway += m.swayV * dt;
   // shoulders lead the body spin (and wind up against it while crouched for a spin)
   m.twist = ease(m.twist, air ? t.spinVel * 0.09 : setup ? -t.windUp * 0.5 : 0, 6, dt);
+  // ---- joint springs: impulses from the change in velocity (a one-frame landing jolt counts fully), then damped springs ----
+  const dvx = s.vx - m.pvx, dvy = (s.grounded ? 0 : s.vy) - m.pvy, dvz = s.vz - m.pvz;
+  m.pvx = s.vx; m.pvy = s.grounded ? 0 : s.vy; m.pvz = s.vz;
+  if (Math.abs(dvx) + Math.abs(dvz) < 3) { m.lagVX -= dvx * LAG.GAIN; m.lagVZ -= dvz * LAG.GAIN; }   // (a respawn is not a jolt)
+  // stopping a fall (landing) folds the back and throws the arms down; the pop's upward kick does the same, milder
+  const jolt = dvy > 0 ? dvy : 0;
+  m.foldV += jolt * LAG.FOLD; m.dropV += jolt * LAG.DROP - (dvy < 0 ? -dvy * 0.15 : 0);
+  m.lagVX += (-LAG.K * m.lagX - LAG.C * m.lagVX) * dt; m.lagX += m.lagVX * dt;
+  m.lagVZ += (-LAG.K * m.lagZ - LAG.C * m.lagVZ) * dt; m.lagZ += m.lagVZ * dt;
+  m.foldV += (-LAG.K * m.fold - LAG.C * m.foldV) * dt; m.fold += m.foldV * dt;
+  m.dropV += (-LAG.KA * m.drop - LAG.CA * m.dropV) * dt; m.drop += m.dropV * dt;
+  const cap = (v: number, c: number) => Math.max(-c, Math.min(c, v));
+  m.lagX = cap(m.lagX, 0.35); m.lagZ = cap(m.lagZ, 0.35); m.fold = cap(m.fold, 0.5); m.drop = cap(m.drop, 0.9);
   // board wobble after a sketchy landing: a quickly damped spring
   m.wobbleV += (-180 * m.wobble - 9 * m.wobbleV) * dt; m.wobble += m.wobbleV * dt;
 }

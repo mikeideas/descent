@@ -123,7 +123,7 @@ function step(dt: number) {
   const t = s.tricks, nose = t.last.nose, tail = t.last.tail;
   const air = !s.grounded || s.popDelay > 0, free = !s.grounded && !t.caught;
   const setupTail = t.phase === 'setup' && t.popStick === 'tail', setupNose = t.phase === 'setup' && t.popStick === 'nose';
-  const fz = setupNose ? -0.3 : -0.15, bz = setupTail ? 0.3 : 0.18;
+  const fz = setupNose ? -0.3 : -0.17, bz = setupTail ? 0.3 : 0.2;
   pose.goofy = s.goofy;
   const prevF = pose.front.clone(), prevB = pose.back.clone();
   pose.front.set(nose.x * 0.035, 0, fz + Math.min(0, nose.y) * 0.03);

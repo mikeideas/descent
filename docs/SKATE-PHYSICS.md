@@ -1,5 +1,18 @@
 # Descent skate build
 
+## v0.17.0 (2026-12-19): joint-spring body layer
+Michael: "make it look like Skater XL and skate 4, this guy doesn't move like that, use a body joint rig from GitHub for the best
+skating animations." I searched GitHub and the open mocap sources again and found no freely licensed set of skate trick
+animations. The only open skate mocap is CMU subject 134 (cruising only), which was tried in v0.8 and looked wrong.
+Paid or account-gated options: Mixamo (free with an Adobe login, has skateboarding clips) and Reallusion ActorCore "Skateboard" (paid).
+
+What was built instead is the physics layer Skater XL runs on top of its mocap (`motion.ts`, joint springs):
+- The torso tips with inertia against braking, pushing and turns (spring k 80, damping ratio 0.42).
+- Landings and pops fold the back and throw the arms down.
+- The head counter-rotates to keep the eyes steady.
+- Arms rest asymmetrically (front arm forward, back arm behind) with relaxed forearms.
+- Deeper knee bend and a wider stance.
+
 ## v0.16.0 (2026-12-19): body motion, loose clothes, mechanics pass
 Michael: "Mechanics seem fine but refine them extensively and adjust the mocap of the body and flowy clothing in up and down jumping."
 
