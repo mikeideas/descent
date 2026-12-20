@@ -1,5 +1,21 @@
 # Descent skate build
 
+## v0.18.0 (2026-12-19): low camera, no zoom, clothes rebuilt on game-engine cloth rigging
+Michael: closer and lower, a camera a foot off the ground; fix the clothes again; keep doing deep dives on open-source clothing
+rigging; no double-tap zoom.
+
+- **Camera:** 0.3 m up, 1.55 m behind (+ up to 0.35 m with speed), FOV 70 (+6 with speed). It aims about 0.75 m up the rider, and the smoothing doesn't depend on frame rate.
+- **No zooming:** the viewport is set to user-scalable=no, iOS pinch gestures are blocked, and a quick second tap that isn't on a button is blocked.
+- **Clothes (cloth.ts):** a 41-source study of cloth rigging, covering NvCloth source, PhysX/APEX, Unreal Chaos, Magica Cloth 2, Obi, Unity, the XPBD and small-steps papers, Long Range Attachments, Ten Minute Physics, the three.js compute cloth, and Ubisoft and Alan Wake talks. What came out of it:
+  - Each particle follows an animated target carried by bone rings (chest, waist and hips for the shirt; thigh, knee and ankle for the trousers).
+  - A hard max distance limits how far a particle may leave its target: 0 on the top two rows, up to 6.5 cm at the shirt hem, 1 cm through the knee and 5 cm at the ankle.
+  - A backstop stops cloth sinking toward the body. Colliders are 5 mm thinner than the body.
+  - Rest lengths follow the skinned shape (70% per frame), so a crunch or a bent knee shortens the garment instead of pleating it.
+  - Hoops are one-sided: stiff when stretched, soft when squeezed.
+  - 4 substeps per frame, with targets gliding across them.
+  - The cloth feels 28% of the character's world motion (40% vertical), with a 5 m/s relative speed clamp and a teleport reset.
+  - Denser rings: 22 around the shirt, 14 around each trouser leg.
+
 ## v0.17.0 (2026-12-19): joint-spring body layer
 Michael: "make it look like Skater XL and skate 4, this guy doesn't move like that, use a body joint rig from GitHub for the best
 skating animations." I searched GitHub and the open mocap sources again and found no freely licensed set of skate trick

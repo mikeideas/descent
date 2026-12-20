@@ -18,8 +18,14 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
+// no zooming on phones: block pinch (iOS gesture events) and double-tap zoom (a second quick tap off the buttons)
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+{ let lastTap = 0; document.addEventListener('touchend', (e) => {
+  const now = performance.now(), onButton = (e.target as HTMLElement).closest?.('button,a');
+  if (now - lastTap < 350 && !onButton) e.preventDefault(); lastTap = now; }, { passive: false }); }
+document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.05, 600);
+const camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.05, 600);
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 const world = createWorld(scene, true);
 
@@ -82,7 +88,7 @@ let padStart = false;
 // ---- test hooks: window.__skate (state, and an input override for scripted checks) ----
 let override: SkateInput | null = null;
 let paused = false;
-(window as unknown as { __skate: unknown }).__skate = { s, P, get m() { return motion; }, set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
+(window as unknown as { __skate: unknown }).__skate = { s, P, camera, get m() { return motion; }, set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
 
 // ---- body motion and pose ----
 const motion = newMotion();
@@ -149,6 +155,7 @@ function step(dt: number) {
 }
 
 function render() {
+  const fdt = frameDt();
   const sg = s.goofy ? -1 : 1, t = s.tricks;
   const slideYaw = s.slideK * 1.35 * (s.fakie ? -1 : 1) * sg;
   rig.position.set(s.x, s.y, s.z);
@@ -171,19 +178,19 @@ function render() {
   pose.lean = pivot.rotation.z * (s.grounded ? 1 : 0);
   rig.updateMatrixWorld(true);
   rider.update(pose);
-  rider.clothStep(frameDt());
+  rider.clothStep(fdt);
   world.follow(s.x, s.z);
   // ---- camera: behind and above, looking along the way you are rolling ----
   const v = speedOf(s);
   const travelYaw = v > 0.6 ? Math.atan2(-s.vx, -s.vz) : s.heading + (s.fakie ? Math.PI : 0);
   let d = travelYaw - camYaw.v; d = Math.atan2(Math.sin(d), Math.cos(d));
-  camYaw.v += d * Math.min(1, (s.grounded ? 4.5 : 1.2) / 60);
-  const dist = 2.25 + Math.min(0.6, v * 0.06), hgt = 1.05;
-  const fov = 60 + Math.min(6, Math.max(0, v - 4) * 0.5); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * 0.05; camera.updateProjectionMatrix(); }
+  camYaw.v += d * (1 - Math.exp(-(s.grounded ? 4.5 : 1.2) * fdt));
+  const dist = 1.55 + Math.min(0.35, v * 0.04), hgt = 0.3;   // low filmer angle: the lens a foot off the ground, close behind
+  const fov = 70 + Math.min(6, Math.max(0, v - 4) * 0.5); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * 0.05; camera.updateProjectionMatrix(); }
   const bx = Math.sin(camYaw.v), bz = Math.cos(camYaw.v);   // behind = opposite of travel
-  const want = new THREE.Vector3(s.x + bx * dist, Math.max(0.35, s.y * 0.42 + hgt), s.z + bz * dist);
-  camPos.lerp(want, 0.18);
-  camLook.lerp(new THREE.Vector3(s.x - bx * 0.9, s.y * 0.7 + 0.55 - motion.impact * 0.06, s.z - bz * 0.9), 0.25);   // a small dip with a hard landing
+  const want = new THREE.Vector3(s.x + bx * dist, Math.max(0.25, s.y * 0.42 + hgt), s.z + bz * dist);
+  camPos.lerp(want, 1 - Math.exp(-12 * fdt));
+  camLook.lerp(new THREE.Vector3(s.x - bx * 1.1, s.y * 0.75 + 0.74 - motion.impact * 0.05, s.z - bz * 1.1), 1 - Math.exp(-16 * fdt));   // a small dip with a hard landing
   camera.position.copy(camPos); camera.lookAt(camLook);
   if (/nose/.test(location.hash)) {   // test hook: profile from in front of the nose (shows the back bend and knee drive)
     const [nx, nz] = [-Math.sin(s.heading), -Math.cos(s.heading)];
@@ -201,6 +208,6 @@ function render() {
 }
 
 let lastFrame = performance.now();
-function frameDt() { const n = performance.now(), d = (n - lastFrame) / 1000; lastFrame = n; return Math.max(1 / 240, Math.min(1 / 30, d)); }
+function frameDt() { const n = performance.now(), d = (n - lastFrame) / 1000; lastFrame = n; return Math.max(1 / 240, Math.min(0.1, d)); }
 const tick = createLoop(step, render);
 renderer.setAnimationLoop(tick);

@@ -50,19 +50,26 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     const wp = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
     const cloth = (c: THREE.Color) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.92, side: THREE.DoubleSide });
     const chest = wp(spine3!), pelvis = wp(hips ?? spine1!);
-    const thighCaps: Capsule[] = [legs.L, legs.R].map((l) => ({ a: l.a!, b: l.b!, r: 0.085 }));
-    const torso: Capsule = { a: hips ?? spine1!, b: spine3!, r: 0.14 };
-    const belly: Capsule = { a: spine1!, b: spine2 ?? spine3!, r: 0.15 };
-    const teeTop = ring(18, chest.clone().addScaledVector(up, -0.02), ax, 0.175, az, 0.125);
-    const teeHem = ring(18, pelvis.clone().addScaledVector(up, -0.13), ax, 0.215, az, 0.165);
-    const t = new Tube({ cols: 18, rows: 8, top: spine3!, topRing: teeTop, bottomRing: teeHem, colliders: [torso, belly, ...thighCaps], drag: 1.3, turb: 0.5 }, cloth(tee));
+    const thighCaps: Capsule[] = [legs.L, legs.R].map((l) => ({ a: l.a!, b: l.b!, r: 0.08 }));
+    const torso: Capsule = { a: hips ?? spine1!, b: spine3!, r: 0.135 };
+    const belly: Capsule = { a: spine1!, b: spine2 ?? spine3!, r: 0.145 };
+    const waist = wp(spine1!);
+    // tee: sewn at the chest, shaped through the waist, hem below the belt; the hem may swing up to ~10 cm off its shape
+    const t = new Tube({ cols: 22, rows: 8, anchors: [
+      { bone: spine3!, row: 0, ring: ring(22, chest.clone().addScaledVector(up, -0.02), ax, 0.175, az, 0.13) },
+      { bone: spine1!, row: 4, ring: ring(22, waist, ax, 0.185, az, 0.145) },
+      { bone: hips ?? spine1!, row: 7, ring: ring(22, pelvis.clone().addScaledVector(up, -0.13), ax, 0.205, az, 0.16) },
+    ], maxDist: (v) => 0.005 + 0.06 * Math.pow(v, 1.5), backstop: 0.005, drive: 0.04, inertia: 0.28, colliders: [torso, belly, ...thighCaps], drag: 2.2, turb: 0.4 }, cloth(tee));
     clothes.push(t); parent.parent!.add(t.mesh);
+    // trousers: sewn at mid thigh, shaped through the knee (so a bent leg stays a leg), loose at the ankle (~4 cm of flap)
     for (const l of [legs.L, legs.R]) {
       const hipP = wp(l.a!), kneeP = wp(l.b!), ankleP = wp(l.c!);
-      const top = ring(12, hipP.clone().lerp(kneeP, 0.3), ax, 0.088, az, 0.088);
-      const hem = ring(12, ankleP.clone().addScaledVector(up, 0.04), ax, 0.075, az, 0.075);
-      const leg = new Tube({ cols: 12, rows: 9, top: l.a!, topRing: top, bottomRing: hem, cuff: l.b!, cuffStiff: 0.45, cuffSlack: 0.025,
-        colliders: [{ a: l.a!, b: l.b!, r: 0.072 }, { a: l.b!, b: l.c!, r: 0.056 }], drag: 1.5, turb: 0.35 }, cloth(pants));
+      const leg = new Tube({ cols: 14, rows: 9, anchors: [
+        { bone: l.a!, row: 0, ring: ring(14, hipP.clone().lerp(kneeP, 0.3), ax, 0.085, az, 0.085) },
+        { bone: l.b!, row: 4, ring: ring(14, kneeP, ax, 0.074, az, 0.074) },
+        { bone: l.b!, row: 8, ring: ring(14, ankleP.clone().addScaledVector(up, 0.035), ax, 0.07, az, 0.07) },
+      ], maxDist: (v) => (v < 0.55 ? 0.01 : 0.01 + 0.04 * ((v - 0.55) / 0.45)), backstop: 0.004, drive: 0.06, inertia: 0.28,
+        colliders: [{ a: l.a!, b: l.b!, r: 0.061 }, { a: l.b!, b: l.c!, r: 0.047 }], drag: 2.6, turb: 0.3 }, cloth(pants));
       clothes.push(leg); parent.parent!.add(leg.mesh);
     }
   }
@@ -236,6 +243,6 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       aimFoot(back, backToe, new THREE.Vector3().copy(vF).applyAxisAngle(vU, -sg * 0.08), vU);
     },
     /** Step the clothes (after update has posed the bones). */
-    clothStep(dt: number) { for (const c of clothes) c.step(Math.min(dt, 1 / 30)); },
+    clothStep(dt: number) { const r = root.getWorldPosition(new THREE.Vector3()); for (const c of clothes) c.step(Math.min(dt, 1 / 30), r); },
   };
 }
