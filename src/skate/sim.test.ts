@@ -44,8 +44,29 @@ describe('skate sim', () => {
     expect(Math.abs(s.heading)).toBeLessThan(1e-6);
   });
   it('stopped, both sticks pivot the board on the spot', () => {
-    const s = newSkater(); run(s, I({ left: { x: 1, y: 0 }, right: { x: 1, y: 0 } }), 0.5);
+    const s = newSkater(); run(s, I({ left: { x: 1, y: 0 }, right: { x: 1, y: 0 } }), 0.25);
     expect(s.heading).toBeLessThan(-0.8);
+  });
+  it('kickturn: slow + turn lifts the nose and pivots on the back truck, about 90 degrees in a quarter second', () => {
+    const s = newSkater(); run(s, I({ turn: 1 }), 0.28);
+    expect(s.kickK).toBeGreaterThan(0.9);
+    expect(s.heading).toBeLessThan(-1.2);
+    // the middle of the board swung round the back wheels: it moved, though nothing pushed it
+    expect(Math.hypot(s.x, s.z)).toBeGreaterThan(0.1);
+    run(s, I(), 0.3); expect(s.kickK).toBeLessThan(0.1); expect(s.kickTap).toBe(1);
+  });
+  it('tic-tac: alternating kicks creep you forward from a standstill', () => {
+    const s = newSkater();
+    for (let i = 0; i < 6; i++) { run(s, I({ turn: i % 2 ? 1 : -1 }), 0.12); run(s, I(), 0.05); }
+    expect(speedOf(s)).toBeGreaterThan(0.6);
+  });
+  it('landing with a turn held swings the board round into a revert: you roll away fakie', () => {
+    const s = rolling(4); s.grounded = false; s.y = 0.01; s.vy = -1; s.tricks.phase = 'air' as never;
+    run(s, I({ turn: 1 }), 0.05); run(s, I(), 0.5);
+    expect(s.fakie).toBe(true);
+    expect(s.slideYaw).toBe(0);
+    expect(speedOf(s)).toBeGreaterThan(2);
+    expect(s.last?.name).toMatch(/Revert/);
   });
   it('the turn rate is the same slow or fast, capped by grip at speed', () => {
     const a = rolling(2), b = rolling(3.5), i = I({ turn: 1 }); run(a, i, 0.6); run(b, i, 0.6);

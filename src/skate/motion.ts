@@ -93,7 +93,9 @@ export function stepMotion(m: Motion, s: Skater, ev: MotionEvent[], dt: number) 
   const swayWant = -s.lean * 1.6 + m.wobble * 1.5 + (air ? Math.sin(m.popT * 7) * 0.08 : 0);
   m.swayV += (60 * (swayWant - m.sway) - 7 * m.swayV) * dt; m.sway += m.swayV * dt;
   // shoulders lead the body spin (and wind up against it while crouched for a spin)
-  m.twist = ease(m.twist, air ? t.spinVel * 0.09 : setup ? -t.windUp * 0.5 : 0, 6, dt);
+  // shoulders lead: a spin in the air, the wind-up, a kickturn, or the board swinging round under you in a revert
+  const groundLead = s.revDir !== 0 ? -s.revDir * 0.45 : s.kickK > 0.3 ? s.yawVel * 0.06 * (s.goofy ? -1 : 1) : 0;
+  m.twist = ease(m.twist, air ? t.spinVel * 0.09 : setup ? -t.windUp * 0.5 : groundLead, air ? 6 : 10, dt);
   // ---- joint springs: impulses from the change in velocity (a one-frame landing jolt counts fully), then damped springs ----
   const dvx = s.vx - m.pvx, dvy = (s.grounded ? 0 : s.vy) - m.pvy, dvz = s.vz - m.pvz;
   m.pvx = s.vx; m.pvy = s.grounded ? 0 : s.vy; m.pvz = s.vz;

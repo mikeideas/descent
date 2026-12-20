@@ -20,7 +20,7 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 // no zooming on phones: block pinch (iOS gesture events) and double-tap zoom (a second quick tap off the buttons)
 for (const ev of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
-{ let lastTap = 0; document.addEventListener('touchend', (e) => {
+{ let lastTap = 0, lastRev = false; document.addEventListener('touchend', (e) => {
   const now = performance.now(), onButton = (e.target as HTMLElement).closest?.('button,a');
   if (now - lastTap < 350 && !onButton) e.preventDefault(); lastTap = now; }, { passive: false }); }
 document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
@@ -65,11 +65,12 @@ const paintMenu = () => {
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular</button><button id="st-g" style="${b(settings.goofy)}">Goofy</button></div>
   <div><b>Each stick is a foot</b> (Skater XL). ${cap(fr)} stick = front foot, ${bk} stick = back foot.</div>
   <div><b>Push</b>: PUSH, hold to keep pushing (pad A = right foot, X = left foot: the front foot is a mongo push; keys Space / Shift). <b>Brake</b>: BRAKE (pad B, key X).</div>
-  <div><b>Turn</b>: both sticks the same way sideways${input.touch ? '' : ' or LT / RT (Q / E)'}. Slow down and turn to <b>kickturn</b> (nose lifts, you pivot).</div>
+  <div><b>Turn</b>: both sticks the same way sideways${input.touch ? '' : ' or LT / RT (Q / E)'}. Slow down and turn to <b>kickturn</b>.</div>
   <div><b>Ollie</b>: ${bk} stick down, let it snap back. <b>Nollie</b>: ${fr} stick up, let go. Both sticks down first for a higher pop.</div>
   <div><b>Flips</b>: flick the ${fr} stick out as you pop (${settings.goofy ? 'right = kickflip, left = heelflip' : 'left = kickflip, right = heelflip'}). <b>Shove-it</b>: swing the ${bk} stick sideways. Both: varials, 360 flips.</div>
   <div><b>Manual</b>: ${bk} stick part way down and hold. <b>Nose manual</b>: ${fr} stick part way up.</div>
-  <div><b>Powerslide</b>: push the sticks toward or away from each other. <b>Revert</b>: push them all the way (or add a turn) and let go past halfway; you ride away fakie. Straight after a landing counts as a landing revert.</div>
+  <div><b>Powerslide</b>: push the sticks toward or away from each other. <b>Revert</b>: hold a turn as you land and the board swings round under you; you roll away fakie (+50 on the trick). On flat ground, push the sticks all the way apart and let go past halfway.</div>
+  <div><b>Kickturn</b>: slow down (walking pace) and turn: the nose lifts and you pivot on the back wheels. Alternate left and right quickly to tic-tac forward.</div>
   <div><b>Air</b>: both sticks sideways (or LT / RT) spin; the catch is automatic; GRAB (LB / RB) grabs.</div>
   <div><b>Camera</b>: VIEW cycles low / follow / first person / board cam (pad Y, key V); ◀▶ swaps the shoulder (D-pad left / right, [ ]).</div>
   <div style="margin-bottom:14px"><b>Respawn</b>: pad D-pad down sets the spot, up goes back (keys P / Backspace). Pad Back swaps stance.</div>
@@ -138,6 +139,9 @@ function step(dt: number) {
     if (e.kind === 'land') { mev.push({ kind: 'land', vy: s.landVy, sketch: s.landSketch }); sound.land(Math.abs(s.landVy)); }
     if (e.kind === 'bail') { mev.push({ kind: 'bail' }); sound.land(4); }
   }
+  if (s.kickTap !== lastTap) { lastTap = s.kickTap; sound.tap(); }
+  if (s.revDir !== 0 && !lastRev) sound.scrape();   // one-shot scrape as the revert starts
+  lastRev = s.revDir !== 0;
   if (!wasGround && s.grounded && !ev.some((e) => e.kind === 'land' || e.kind === 'bail')) mev.push({ kind: 'land', vy: s.landVy, sketch: 0 });
   stepMotion(motion, s, mev, dt);
   // the board shoots off on a bail and tumbles to a stop
@@ -183,9 +187,10 @@ function step(dt: number) {
   pose.push = s.pushT > 0 ? Math.min(1, Math.sin(Math.PI * (1 - s.pushT / stroke)) * 1.6) : 0;
   pose.pushPhase = s.pushT > 0 ? 1 - s.pushT / stroke : 0;
   pose.mongo = s.mongo;
-  pose.shiftZ = s.kickK * 0.07 * (s.fakie ? -1 : 1);   // kickturn: weight over the back truck (the front one riding fakie)
+  pose.shiftZ = s.kickK * 0.1 * (s.fakie ? -1 : 1);   // kickturn: weight over the back truck (the front one riding fakie)
 }
 
+let lastTap = 0, lastRev = false;
 function render() {
   const fdt = frameDt();
   const sg = s.goofy ? -1 : 1, t = s.tricks;
@@ -199,8 +204,11 @@ function render() {
   if (t.phase === 'setup') pitch = 0.06 * (t.popStick === 'tail' ? 1 : -1);
   if (s.popDelay > 0) pitch = 0.5 * (1 - s.popDelay / P.POP_DELAY) * (t.nollie ? -1 : 1);   // the tail snaps down: nose comes up
   pitch += s.manual * 0.2 + t.tweak.pitch * 0.6;
-  pitch += s.kickK * 0.1 * travel;   // kickturn: the nose (or tail, fakie) lifts about 6 degrees as the weight goes back
-  pivot.position.set(0, DECK.TOP + motion.tuck + (s.popDelay > 0 ? 0.02 : 0), 0);
+  const kf = s.kickK, ks = kf * kf * kf * (10 - 15 * kf + 6 * kf * kf);   // smootherstep
+  pitch += ks * P.KICK_NOSE * travel;   // kickturn: the nose (or tail, fakie) lifts as the weight goes on the back wheels
+  // on the ground a pitched board rocks on one truck: lift its middle so those wheels stay on the concrete
+  const rock = s.grounded && s.popDelay <= 0 ? Math.abs(Math.sin(pitch)) * P.WHEELBASE / 2 : 0;
+  pivot.position.set(0, DECK.TOP + motion.tuck + (s.popDelay > 0 ? 0.02 : 0) + rock, 0);
   pivot.rotation.set(pitch, sg * (t.shuv * Math.PI + t.tweak.shifty * 0.8), -s.lean * travel + motion.wobble + sg * (t.flip * Math.PI * 2 + t.tweak.roll));
   if (bailBoard.on) {   // bailed: the board rolls away on its own
     const c = Math.cos(-s.heading), sn = Math.sin(-s.heading);

@@ -189,3 +189,32 @@ YouTube transcripts were rate-limited (429), so video tutorials barely count abo
 - Directional pop.
 - Reverts.
 - Obstacles (Michael asked for nothing in the world for now).
+
+## v0.24 (2026-12-20): kickturns and reverts reworked, asset hunt
+
+Michael: make the kicking and reverts work better; dig for assets before building.
+
+**Asset hunt (one research pass, ~30 sources).** No free kickturn, revert or powerslide clip exists under a usable licence. Checked:
+- CMU 134: no kick, revert, slide or 180 trial.
+- Kenney Mini Skate: CC0 but low-poly.
+- Quaternius UAL2: CC0, no skate clips.
+- Rokoko free sports pack: sign-up needed, clips unnamed.
+- Mixamo: no raw redistribution.
+- HUSKY, Bandai Namco: CC BY-NC.
+- AMASS: no redistribution.
+
+Free CC0 sounds exist on Freesound (powerslide 581378, tail kick 540777). They are not downloaded: Freesound needs a login. Both moves are therefore built in code, with numbers from Dj-Shortcut/rust-skate-mod (Apache-2.0; numbers only, no code copied).
+
+**Kickturn.**
+- Under 1.0 m/s, asking for a turn shifts the weight to the tail: 0.2 s in, 0.16 s out, drawn through a smootherstep.
+- The nose lifts 15 degrees. The board pivots on the back truck (the centre swings round the rear axle) at 5 rad/s.
+- The nose slaps down with a tap sound.
+- Alternating sides within 0.6 s (tic-tac) adds 0.28 m/s at walking pace.
+
+**Revert.**
+- Hold a turn at touchdown, or within 0.2 s of landing a trick, above 1 m/s.
+- The board commits to a 180 at 10.5 rad/s (600 deg/s, 0.3 s), with a scrape at the start and the shoulders leading.
+- You roll away fakie; +50 on the trick.
+- The flat-ground powerslide revert (opposite sticks, release past 90 degrees) still works.
+
+**Board on the ground.** Any pitch (kickturn, manual) lifts the board's middle so the loaded truck's wheels stay on the concrete.

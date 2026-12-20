@@ -16,7 +16,13 @@ export const P = {
   SLIDE_RATE: 6,             // 1/s, board yaw toward the sticks' target in a powerslide
   SLIDE_SPIN: 5.2,           // rad/s the triggers add in a slide (Skater XL x1.75 of the turn)
   REVERT_RATE: 10,           // 1/s, the board swinging back onto the line (Skater XL revert speed 1.2)
-  KICK_V: 0.5,               // m/s, under this a turn is a kickturn
+  KICK_V: 1.0,               // m/s, under this a turn is a kickturn (weight on the tail, nose up, pivot on the back wheels)
+  KICK_RATE: 5.0,            // rad/s, kickturn pivot at full input: 90 degrees in about 0.3 s (rust-skate-mod 120 deg/s; real kicks are snappier)
+  KICK_NOSE: 0.26,           // rad, nose lift in a kickturn (15 degrees, rust-skate-mod TipDegrees)
+  TICTAC_DV: 0.28,           // m/s gained by each alternating kick (tic-tac) at walking pace
+  REV_SPIN: 10.5,            // rad/s, a committed revert: 600 deg/s, 180 degrees in 0.3 s (rust-skate-mod)
+  REV_WINDOW: 0.2,           // s after touchdown a turn still starts a landing revert
+  REV_ASK: 0.5,              // turn input held at touchdown that starts a revert
   CROUCH_TURN: 0.3,          // setting up a pop cuts the turn (Skater XL 0.5, Session-style clone 0.2)
   CRR: 0.009,                // rolling resistance, hard urethane on smooth concrete (assumed: no measurement exists; cars 0.010-0.015)
   DRAG: 0.0045,              // per metre: 0.5 * rho * CdA / mass (CdA 0.5 m^2, 75 kg)
@@ -63,6 +69,11 @@ export interface Skater {
   mongo: boolean;       // this push is with the front foot
   pushHeld: number;     // s the push button has been held (over 0.2 s: chained, quicker strokes)
   kickK: number;        // 0..1 into a kickturn (slow + trigger: weight to the back truck, nose up)
+  kickDir: number;      // -1 / 0 / 1 the side of the kick under way
+  kickLast: number;     // side of the previous kick (tic-tac: alternate sides to creep forward)
+  kickGap: number;      // s since the last kick ended
+  kickTap: number;      // counts nose touchdowns (the sound plays on a change)
+  revDir: number;       // -1 / 0 / 1 a committed revert spinning that way
   manual: number;       // -1 nose manual, 0, +1 manual (eased)
   bailT: number;        // > 0: bailed, counting down
   popDelay: number;     // > 0: the pop has fired, the legs are extending, the wheels leave the ground when it runs out
@@ -80,7 +91,7 @@ export interface Skater {
 export function newSkater(goofy = false): Skater {
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, takeoff: 0, lean: 0, steer: 0, yawVel: 0, grounded: true, fakie: false,
-    pushT: 0, pushes: 0, braking: false, slideK: 0, slideYaw: 0, slideSpin: 0, revertT: 0, sinceLand: 9, mongo: false, pushHeld: 0, kickK: 0, manual: 0, bailT: 0, popDelay: 0, popV: 0, landVy: 0, landSketch: 0, airT: 0, goofy, tricks: newTricks(), last: null, score: 0, combo: 0,
+    pushT: 0, pushes: 0, braking: false, slideK: 0, slideYaw: 0, slideSpin: 0, revertT: 0, sinceLand: 9, mongo: false, pushHeld: 0, kickK: 0, kickDir: 0, kickLast: 0, kickGap: 9, kickTap: 0, revDir: 0, manual: 0, bailT: 0, popDelay: 0, popV: 0, landVy: 0, landSketch: 0, airT: 0, goofy, tricks: newTricks(), last: null, score: 0, combo: 0,
   };
 }
 
@@ -130,9 +141,19 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
     // other way), short of that the board swings back. Allowed above 0.7 m/s, or above 0.3 m/s in the 0.15 s after landing.
     const speed0 = Math.abs(v);
     s.sinceLand += dt; if (s.revertT > 0) s.revertT -= dt;
-    const slideIn = s.tricks.slide && phase === 'ride' && (speed0 > 0.7 || (s.sinceLand < 0.15 && speed0 > 0.3));
-    const sliding = slideIn;
-    if (slideIn) {
+    if (s.revDir === 0 && s.sinceLand > 0 && s.sinceLand < P.REV_WINDOW && Math.abs(s.steer) > P.REV_ASK && speed0 > 1 && s.last && s.last.t < 0.3 && !/Revert/.test(s.last.name)) {
+      s.revDir = Math.sign(-s.steer) * travel; s.slideYaw = 0;
+    }
+    const slideIn = s.revDir === 0 && s.tricks.slide && phase === 'ride' && (speed0 > 0.7 || (s.sinceLand < 0.15 && speed0 > 0.3));
+    const sliding = slideIn || s.revDir !== 0;
+    if (s.revDir !== 0) {
+      // committed revert: the board swings round on its wheels at a steady rate, scrubbing speed, until it points back down the line
+      const before = s.slideYaw;
+      s.slideYaw += s.revDir * P.REV_SPIN * dt;
+      if (Math.abs(s.slideYaw) > Math.PI / 2) { revertFlip(s); v = -v; }
+      if (Math.sign(before) === -s.revDir && Math.sign(s.slideYaw) !== -s.revDir) { s.slideYaw = 0; s.revDir = 0; }
+      if (speed0 < 0.05) { s.slideYaw = 0; s.revDir = 0; }
+    } else if (slideIn) {
       const base = Math.max(-1, Math.min(1, (tin.nose.x - tin.tail.x) * 0.5)) * (Math.PI * 0.62) * sg * travel;   // full sticks: about 112 degrees, a revert on release
       s.slideSpin += -s.steer * P.SLIDE_SPIN * dt * (s.tricks.slide ? 1 : 0);
       s.slideYaw += (base + s.slideSpin - s.slideYaw) * Math.min(1, P.SLIDE_RATE * dt);
@@ -140,11 +161,7 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
       s.slideSpin = 0;
       if (Math.abs(s.slideYaw) > Math.PI / 2) {
         // past halfway: the revert. The board now points the other way along the line; you ride fakie (or back to regular)
-        const sgn = Math.sign(s.slideYaw);
-        s.heading = wrap(s.heading + Math.PI * sgn); s.slideYaw -= Math.PI * sgn; v = -v;
-        s.revertT = 0.15; s.fakie = !s.fakie;
-        if (s.last && s.last.t < 1.2 && !/Revert/.test(s.last.name) && s.last.points > 0) { s.last.name += ' Revert'; s.last.points += 50; s.score += 50; s.last.t = 0; }
-        else s.last = { name: 'Revert', points: 25, t: 0 }, s.score += 25;
+        revertFlip(s); v = -v;
       }
       s.slideYaw += (0 - s.slideYaw) * Math.min(1, P.REVERT_RATE * dt);   // swing (or finish the revert) back onto the line
       if (Math.abs(s.slideYaw) < 1e-3) s.slideYaw = 0;
@@ -159,14 +176,32 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
     const speed = Math.abs(v);
     // turn: the yaw rate eases toward 3 rad/s x input (Skater XL), so turns are tight when slow and wide when fast;
     // past the wheels' grip (v x yaw rate > GRIP x g) it is capped
-    const ask = sliding || s.revertT > 0 ? 0 : -s.steer * P.TURN_RATE * (phase === 'setup' ? P.CROUCH_TURN : 1);
-    // kickturn (Skater XL): under 0.5 m/s a turn shifts the weight onto the back truck and lifts the nose to pivot
-    s.kickK += ((speed < P.KICK_V && Math.abs(s.steer) > 0.05 && phase === 'ride' && !sliding ? 1 : 0) - s.kickK) * Math.min(1, 10 * dt);
-    const cap = P.GRIP * G / Math.max(0.3, speed);
+    // kickturn: slow, and asking for a turn, puts the weight on the tail: the nose lifts and the board pivots on its back wheels,
+    // much quicker than a carve. Let go and the nose slaps down. Alternate sides quickly (tic-tac) and you creep forward.
+    const kicking = speed < P.KICK_V && Math.abs(s.steer) > 0.2 && phase === 'ride' && !sliding && !s.manual && s.revertT <= 0;
+    let tictac = 0;
+    const kdir = kicking ? Math.sign(-s.steer) : 0;
+    if (kdir !== 0 && s.kickDir === 0) {
+      if (s.kickLast === -kdir && s.kickGap < 0.6) tictac = travel * P.TICTAC_DV * Math.max(0, 1 - speed / 2);
+      s.kickLast = kdir;
+    }
+    if (kdir === 0 && s.kickDir !== 0) { s.kickGap = 0; s.kickTap++; }
+    s.kickDir = kdir; s.kickGap += dt;
+    // weight shift: linear in, 0.2 s up and 0.16 s down (rust-skate-mod 0.22 / 0.16 s); drawn through a smootherstep
+    s.kickK = kicking ? Math.min(1, s.kickK + dt / 0.2) : Math.max(0, s.kickK - dt / 0.16);
+    const ask = sliding || s.revertT > 0 ? 0 : kicking ? -s.steer * P.KICK_RATE : -s.steer * P.TURN_RATE * (phase === 'setup' ? P.CROUCH_TURN : 1);
+    const cap = kicking ? 99 : P.GRIP * G / Math.max(0.3, speed);
     const target = Math.max(-cap, Math.min(cap, ask));
-    s.yawVel += Math.max(-P.TURN_ACC * dt, Math.min(P.TURN_ACC * dt, target - s.yawVel));
+    const acc = kicking ? 60 : P.TURN_ACC;
+    s.yawVel += Math.max(-acc * dt, Math.min(acc * dt, target - s.yawVel));
     const yawRate = s.yawVel;
+    const oldHeading = s.heading;
     s.heading = wrap(s.heading + yawRate * dt);
+    if (s.kickK > 0.05) {
+      // pivot about the back truck (behind the way you roll), not the middle of the board
+      const r = P.WHEELBASE / 2 * travel * s.kickK, [ox, oz] = noseDir(oldHeading), [qx, qz] = noseDir(s.heading);
+      s.x += (qx - ox) * r; s.z += (qz - oz) * r;
+    }
     // speed: rolling resistance, air drag, braking, powerslide, pushing
     let dec = P.CRR * G + P.DRAG * v * v;
     s.braking = inp.brake && phase === 'ride' && speed > 0.05;
@@ -175,6 +210,7 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
     if (s.manual) dec += 0.15;
     if (s.manual) s.yawVel *= 0.8;
     v = Math.sign(v) * Math.max(0, speed - dec * dt);
+    v += tictac;   // after the friction, so a kick from a standstill still moves you
     // push (Skater XL): A pushes with the right foot, X with the left; with the back foot that is a normal push, with the front a
     // mongo. Held past 0.2 s the pushes chain, a quarter quicker. The first push from a standstill is the big one (x1.4).
     const anyPush = inp.push || !!inp.pushL;
@@ -228,6 +264,8 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
         // the wheels set the board rolling along itself
         const [nx, nz] = noseDir(s.heading), dir = s.fakie ? -1 : 1;
         s.vx = nx * dir * v * keep; s.vz = nz * dir * v * keep;
+        // holding a turn as the wheels touch down swings the board round into a revert (you roll away the other way)
+        if (Math.abs(s.steer) > P.REV_ASK && v > 1) { s.revDir = Math.sign(-s.steer) * (s.fakie ? -1 : 1); s.slideYaw = 0; }
         for (const e of lev) if (e.kind === 'land') {
           // a crooked landing still counts, for less; a clean one keeps the combo growing
           const sketchy = s.landSketch > 0.35, pts = Math.round(e.points * (sketchy ? 0.5 : 1) * (1 + 0.1 * Math.min(10, s.combo)));
@@ -240,4 +278,13 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
   return ev;
 }
 
-function bail(s: Skater) { s.bailT = P.BAIL_T; s.combo = 0; s.pushT = 0; s.last = { name: 'Bail', points: 0, t: 0 }; }
+function revertFlip(s: Skater) {
+  // past halfway: the board now points the other way along the line; you ride fakie (or back to regular)
+  const sgn = Math.sign(s.slideYaw);
+  s.heading = wrap(s.heading + Math.PI * sgn); s.slideYaw -= Math.PI * sgn;
+  s.revertT = 0.15; s.fakie = !s.fakie;
+  if (s.last && s.last.t < 1.2 && !/Revert/.test(s.last.name) && s.last.points > 0) { s.last.name += ' Revert'; s.last.points += 50; s.score += 50; s.last.t = 0; }
+  else { s.last = { name: 'Revert', points: 25, t: 0 }; s.score += 25; }
+}
+
+function bail(s: Skater) { s.revDir = 0; s.kickDir = 0; s.bailT = P.BAIL_T; s.combo = 0; s.pushT = 0; s.last = { name: 'Bail', points: 0, t: 0 }; }

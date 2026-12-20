@@ -36,6 +36,8 @@ export function createSound() {
       slideG.gain.setTargetAtTime(Math.min(1, slide + (brake ? 0.5 : 0)) * 0.18 * Math.min(1, speed / 3), t, 0.04);
     },
     pop(power: number) { hit(180, 0.12, 0.5 + 0.2 * power, 1.2); },
+    scrape() { hit(520, 0.22, 0.22, 2.2); },   // revert start: wheels breaking traction
+    tap() { hit(240, 0.07, 0.3, 1.4); },   // kickturn: the nose wheels slapping back down
     land(impact: number) { hit(110, 0.18, Math.min(0.9, 0.25 + impact * 0.15), 0.8); },
   };
 }
