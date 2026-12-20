@@ -174,6 +174,7 @@ function step(dt: number) {
     pose.back.set(tail.x * 0.08, 0.13, 0.22);
   }
   pose.frontFree = pose.backFree = free;
+  pose.fakie = s.fakie; pose.bailT = s.bailT > 0 ? P.BAIL_T - s.bailT : undefined;
   if (s.bailT > 0) { pose.front.set(0.05, -0.1, -0.22); pose.back.set(-0.05, -0.1, 0.24); pose.frontFree = pose.backFree = true; }   // off the board, feet on the ground
   // feet move like feet: quick but not instant (a catch is a stamp of about 50 ms, a slide along the grip about 80 ms)
   const fk = Math.min(1, (free ? 30 : 20) * dt);

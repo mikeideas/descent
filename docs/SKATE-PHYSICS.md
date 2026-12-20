@@ -1,5 +1,29 @@
 # Descent skate build
 
+## v0.20.0 (2026-12-19): what Skater XL cloners share for free
+Michael: "Dig more into how people clone Skater XL and use what they have online free." A 39-source study covered devlogs (GRAIL,
+SPOOKJUMP, KevKev), the decompiled Skater XL rider code, active-ragdoll libraries, free asset libraries (Mixamo, Sketchfab, Fab,
+Unity, Rokoko, ActorCore, BlendSwap, OpenGameArt, Kenney, Quaternius, Mesh2Motion) and video-mocap tools.
+
+**Finding:** nobody shares free, openly licensed skate trick animation. Skater XL itself is mocap, then stick-driven foot IK (Final IK), then a PuppetMaster physics puppet.
+
+**Usable free assets (CC0, verified downloads):**
+- Quaternius UAL 1 and UAL 2. UAL 1 is our rider's own rig.
+- Mesh2Motion (UE-style rig, balance/jump/fall/get-up clips).
+- Kenney Mini Skate (skatepark kit, if we ever add a park).
+
+**Usable free code:** three.js IK, Spring-It-On (MIT), and the active-ragdoll patterns in ragdom (MIT) and sendell-motion (Apache-2.0).
+
+**Not usable:**
+- Sketchfab skaters: account needed, and some are rips.
+- Mixamo: Adobe login needed, and raw redistribution is banned.
+- Bandai Namco mocap: non-commercial.
+- GVHMR and SMPL-based video mocap: no licence for this use.
+
+**Used now:** a bail plays the rig's own CC0 Roll clip. The rider faces the way they were rolling, tumbles forward and comes up on their feet, then steps back on the board.
+
+**Next if resumed:** a hand-keyed CC0 pose library on this rig (stance, crouch, pop, tuck, catch, absorb, leans, push, manuals) blended under the IK and springs, then a light ragdoll for bails (recommended plan in the session transcript).
+
 ## v0.19.0 (2026-12-19): the full Skater XL control map (reverts, kicks, camera views)
 Michael: "Reverts, views and kick are still bad. Look for ALL the controls of Skater XL and copy them; then Session, but prioritise
 Skater XL." Research: 18 Skater XL sources (decompiled early-access code, XXLMod3's reimplementation of the 1.x states,

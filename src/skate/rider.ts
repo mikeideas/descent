@@ -24,6 +24,8 @@ export interface Pose {
   m: Motion;         // body motion (crouch, spine, arms, head, twist)
   mongo?: boolean;   // pushing with the front foot
   shiftZ?: number;   // body shifted along the board (m, + toward the tail): kickturns
+  bailT?: number;    // >= 0: seconds into a bail (the CC0 Roll clip plays instead of the skate pose); undefined when riding
+  fakie?: boolean;
   push: number;      // 0..1 pushing: the back foot steps down beside the board
   pushPhase: number; // 0..1 through a push stroke
 }
@@ -35,6 +37,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
   const body = new THREE.Group(); root.add(body);              // turned side-on, lowered by the crouch
   const model = new THREE.Group(); body.add(model);
   let ready = false;
+  let mixer: THREE.AnimationMixer | null = null, roll: THREE.AnimationAction | null = null;
   const rest = new Map<THREE.Object3D, THREE.Quaternion>();
   const legs: { L: Chain; R: Chain } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
   const arms: { L: Chain; R: Chain } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
@@ -116,6 +119,10 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       else if (/neck/i.test(n) && !neck) neck = o; else if (/-head$/i.test(n)) head = o;
     });
     if (legs.L.a) { const p = new THREE.Vector3(); legs.L.a.getWorldPosition(p); hipH = p.y - model.getWorldPosition(new THREE.Vector3()).y; }
+    // the rig's own CC0 clips (Quaternius UAL): a bail is a real tumble (Roll), not a pose
+    mixer = new THREE.AnimationMixer(scn);
+    const clip = gltf.animations.find((a) => a.name === 'Roll');
+    if (clip) { roll = mixer.clipAction(clip); roll.setLoop(THREE.LoopOnce, 1); roll.clampWhenFinished = true; }
     if (/debug/.test(location.hash)) console.log('bones', [spine1, spine3, neck, head, toes.L, legs.L.a, arms.L.a].map((o) => (o as THREE.Object3D | null)?.name).join(' | '));
     ready = !!(legs.L.a && legs.L.b && legs.L.c && legs.R.a && legs.R.b && legs.R.c);
     if (ready && spine3 && spine1 && !/noclothes/.test(location.hash)) buildClothes(teeCol(), pantsCol());
@@ -173,6 +180,14 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     get ready() { return ready; },
     update(p: Pose) {
       if (!ready) return;
+      if (p.bailT !== undefined && p.bailT >= 0 && roll && mixer) {
+        // bailed: off the board, facing the way you were rolling, tumbling forward with the Roll clip
+        body.quaternion.setFromAxisAngle(Y, p.fakie ? 0 : Math.PI); body.position.set(0, 0, 0);
+        roll.enabled = true; roll.setEffectiveWeight(1); if (!roll.isRunning()) roll.play();
+        roll.time = Math.min(roll.getClip().duration - 1e-3, p.bailT * 1.05); mixer.update(0);
+        return;
+      }
+      if (roll) { roll.stop(); roll.enabled = false; }
       for (const [o, q] of rest) o.quaternion.copy(q);
       for (const f of fingers) f.rotateX(/thumb/i.test(f.name) ? 0.15 : 0.3);   // relaxed, half-closed hands
       const sg = p.goofy ? -1 : 1;
