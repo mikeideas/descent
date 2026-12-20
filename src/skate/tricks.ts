@@ -45,7 +45,7 @@ export const FLICK = { SPEED: 8, MIN_ANG: 15, MAX_ANG: 150, PRE_KEEP: 0.3, WINDO
 export const SCOOP = { MIN: 0.35, BIG: 0.85, FAST: 14 };
 export const RATES = { FLIP: 3.0 /* turns/s */, SHUV: 3.4 /* half turns/s */, SPIN_MAX: 7, SPIN_ACC: 22, SPIN_DAMP: 3 };
 export const CATCH = { MIN_T: 0.15, CENTRE: 0.35, ALIGN: 35 * Math.PI / 180 };
-export const MANUAL = { LO: 0.25, HI: 0.78 };   // wide band: a thumb on glass cannot hold a fine partial pull
+export const MANUAL = { LO: 0.25, HI: 0.78, HOLD: 0.27 };   // wide band: a thumb on glass cannot hold a fine partial pull
 
 type Phase = 'ride' | 'setup' | 'air';
 export interface TrickState {
@@ -59,7 +59,7 @@ export interface TrickState {
   spin: number; spinVel: number;
   caughtL: boolean; caughtR: boolean; caught: boolean;
   tweak: { pitch: number; roll: number; shifty: number };
-  grab: string; grabT: number; manual: number; pumpArm: boolean; slide: boolean;
+  grab: string; grabT: number; manual: number; manualHold: number; manualWant: number; pumpArm: boolean; slide: boolean;
   lastSpin: number;   // body spin of the last landing (radians): odd half turns land fakie
   sinceGround: number; // seconds since the board last touched (coyote time: a pop just after a bump still counts)
   last: TrickInput;
@@ -67,7 +67,7 @@ export interface TrickState {
 export const newTricks = (): TrickState => ({
   phase: 'ride', popStick: 'tail', nollie: false, setupT: 0, doubleT: 0, strength: 0, windUp: 0, preFlick: null, flipRate: RATES.FLIP, popX0: 0, scoopV: 0, scoopSweep: 0,
   airT: 0, window: 0, flipSeen: false, flipTarget: 0, flip: 0, shuvTarget: 0, shuv: 0, spin: 0, spinVel: 0,
-  caughtL: true, caughtR: true, caught: true, tweak: { pitch: 0, roll: 0, shifty: 0 }, grab: '', grabT: 0, manual: 0, pumpArm: false, slide: false, lastSpin: 0, sinceGround: 0,
+  caughtL: true, caughtR: true, caught: true, tweak: { pitch: 0, roll: 0, shifty: 0 }, grab: '', grabT: 0, manual: 0, manualHold: 0, manualWant: 0, pumpArm: false, slide: false, lastSpin: 0, sinceGround: 0,
   last: { nose: { x: 0, y: 0 }, tail: { x: 0, y: 0 } },
 });
 
@@ -125,7 +125,7 @@ export function stepTricks(st: TrickState, inp: TrickInput, grounded: boolean, d
   const canPop = st.sinceGround < 0.15;   // on the ground, or left it a moment ago (the hills throw you constantly)
 
   if (st.phase === 'ride') {
-    st.slide = Math.sign(nose.x) === -Math.sign(tail.x) && Math.abs(nose.x) > 0.4 && Math.abs(tail.x) > 0.4;
+    st.slide = Math.sign(nose.x) === -Math.sign(tail.x) && Math.abs(nose.x) > 0.3 && Math.abs(tail.x) > 0.3;   // sticks toward / away from each other
     // setup?
     const tailIn = ts > SETUP.IN || (mag(tail) > SETUP.MAG_IN && ts > SETUP.MAG_SETUP);
     const noseIn = ns > SETUP.IN || (mag(nose) > SETUP.MAG_IN && ns > SETUP.MAG_SETUP);
@@ -135,7 +135,11 @@ export function stepTricks(st: TrickState, inp: TrickInput, grounded: boolean, d
     } else {
       // manuals: a gentle hold below the setup band
       const m = grounded && ts > MANUAL.LO && ts < MANUAL.HI && Math.abs(ns) < 0.2 ? 1 : grounded && ns > MANUAL.LO && ns < MANUAL.HI && Math.abs(ts) < 0.2 ? -1 : 0;
-      if (m !== st.manual) { st.manual = m; if (m) ev.push({ kind: 'manual', nose: m < 0 }); }
+      // Skater XL: a manual starts only after the stick has been held in the band for 16 frames (0.27 s), so passing through it
+      // on the way to a pop does not tip the board
+      st.manualHold = m && m === st.manualWant ? st.manualHold + dt : 0; st.manualWant = m;
+      const on = m && (st.manual === m || st.manualHold >= MANUAL.HOLD) ? m : 0;
+      if (on !== st.manual) { st.manual = on; if (on) ev.push({ kind: 'manual', nose: on < 0 }); }
       // pump: tail stick up or nose stick down, then released
       if (tail.y < -0.5 || nose.y > 0.5) st.pumpArm = true;
       else if (st.pumpArm && mag(tail) < 0.2 && mag(nose) < 0.2) { st.pumpArm = false; if (grounded) ev.push({ kind: 'pump' }); }

@@ -1,5 +1,54 @@
 # Descent skate build
 
+## v0.19.0 (2026-12-19): the full Skater XL control map (reverts, kicks, camera views)
+Michael: "Reverts, views and kick are still bad. Look for ALL the controls of Skater XL and copy them; then Session, but prioritise
+Skater XL." Research: 18 Skater XL sources (decompiled early-access code, XXLMod3's reimplementation of the 1.x states,
+BabboSettings camera code, XLShredLoader, walking and fro mods, Steam patch notes 0.0.5 to 2024, Steam threads, reviews) and 8 Session sources.
+
+**Pad map (Skater XL):**
+| Input | Action |
+|---|---|
+| Sticks | Feet |
+| LT / RT | Turn, spin, pre-wind, rotate in a slide |
+| A | Right-foot push |
+| X | Left-foot push (mongo when it's the front foot) |
+| B | Brake |
+| LB / RB | Grabs |
+| Y | Camera view (SXL used Y for its pin mover) |
+| D-pad left / right | Camera shoulder |
+| D-pad down | Set respawn |
+| D-pad up | Respawn |
+| Back | Swap stance and respawn |
+| Start | Menu |
+
+**Keys:** WASD and IJKL feet, Q / E turn, Space and Shift push, X brake, U / O grabs, V view, [ ] shoulder, P pin, Backspace respawn.
+**Touch:** VIEW and ◀▶ next to MENU; respawn buttons in the menu.
+
+**Reverts:**
+- Push the sticks opposite ways (past 0.3) above 0.7 m/s, or above 0.3 m/s within 0.15 s of landing.
+- The board yaws toward (front x − back x) × 112° at 6/s, and the triggers add 5.2 rad/s of rotation.
+- Let go past 90° and the board completes the revert: you ride fakie (or back to regular), "Revert" scores +25, or +50 on the trick you just landed.
+- Short of 90° it swings back.
+- Turning is locked 0.15 s after a revert; the camera follows slowly through slides and reverts.
+
+**Kicks:**
+- Under 0.5 m/s a turn is a kickturn: the weight moves 7 cm toward the back truck, the nose lifts about 6°, and you pivot at the turn rate.
+- Pushes: A is the right foot and X the left. The front foot is a mongo push and is drawn stepping with the front leg.
+- Held past 0.2 s, pushes chain a quarter quicker. The first push from a standstill is x1.4.
+
+**Camera views:**
+| View | Setup |
+|---|---|
+| Low filmer (default) | 0.3 m up, 1.55 m back, FOV 70 |
+| Follow (SXL normal) | 1.25 m up, 2.6 m back, FOV 60, 10/s follow |
+| First person | From the head |
+| Board cam | Low behind the tail |
+
+- Shoulder offset 0.18-0.26 m. Regular starts on the right shoulder, goofy on the left; the swap lerps at 4/s.
+- The camera does not turn in the air, and height follows 42% of the jump.
+
+**Manual:** starts after the stick is held in the band for 0.27 s (Skater XL's 16 frames).
+
 ## v0.18.0 (2026-12-19): low camera, no zoom, clothes rebuilt on game-engine cloth rigging
 Michael: closer and lower, a camera a foot off the ground; fix the clothes again; keep doing deep dives on open-source clothing
 rigging; no double-tap zoom.

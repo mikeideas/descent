@@ -22,6 +22,8 @@ export interface Pose {
   frontFree: boolean; backFree: boolean;
   lean: number;      // board roll: its rotation about the board's long axis (radians, rotation.z); the body leans with it
   m: Motion;         // body motion (crouch, spine, arms, head, twist)
+  mongo?: boolean;   // pushing with the front foot
+  shiftZ?: number;   // body shifted along the board (m, + toward the tail): kickturns
   push: number;      // 0..1 pushing: the back foot steps down beside the board
   pushPhase: number; // 0..1 through a push stroke
 }
@@ -178,7 +180,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       const m = p.m;
       const yaw = sg * (Math.PI / 2) + sg * 0.17;
       body.quaternion.setFromAxisAngle(Z, p.lean * 0.8).multiply(q1.setFromAxisAngle(Y, yaw));   // lean with the board's roll
-      body.position.set(0, DECK.TOP - 0.21 - m.crouch + m.tuck * 0.15, 0);   // knees always bent; hips come up a little with the tuck
+      body.position.set(0, DECK.TOP - 0.21 - m.crouch + m.tuck * 0.15, p.shiftZ ?? 0);   // knees always bent; hips come up a little with the tuck
       root.updateMatrixWorld(true);
       root.getWorldQuaternion(q1);
       vU.set(0, 1, 0).applyQuaternion(q1);
@@ -230,10 +232,11 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       const fT = place(p.front, p.frontFree), bT = place(p.back, p.backFree);
       // pushing: the back foot steps off to the ground beside the board, toe side... no: heel side, swinging along the board
       if (p.push > 0.01) {
+        // the pushing foot steps off beside the board (heel side) and sweeps back along it; a mongo push uses the front foot
         const ph = p.pushPhase, stroke = Math.sin(ph * Math.PI);
-        const g = new THREE.Vector3(-0.16, ANKLE, -0.05 + 0.55 * (ph - 0.4));
+        const g = new THREE.Vector3(-0.16, ANKLE, (p.mongo ? -0.3 : -0.05) + 0.55 * (ph - 0.4));
         const gw = new THREE.Vector3(g.x * sg, g.y + 0.06 * (1 - stroke), g.z).applyMatrix4(root.matrixWorld);
-        bT.lerp(gw, p.push);
+        (p.mongo ? fT : bT).lerp(gw, p.push);
       }
       twoBone(front, fT, knee);
       twoBone(back, bT, knee);
@@ -242,6 +245,8 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       aimFoot(front, frontToe, fDir, vU);
       aimFoot(back, backToe, new THREE.Vector3().copy(vF).applyAxisAngle(vU, -sg * 0.08), vU);
     },
+    /** World position of the head (first-person camera). */
+    headWorld(out: THREE.Vector3) { if (head) (head as THREE.Object3D).getWorldPosition(out); else root.getWorldPosition(out).setY(1.6); return out; },
     /** Step the clothes (after update has posed the bones). */
     clothStep(dt: number) { const r = root.getWorldPosition(new THREE.Vector3()); for (const c of clothes) c.step(Math.min(dt, 1 / 30), r); },
   };

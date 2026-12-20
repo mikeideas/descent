@@ -56,27 +56,31 @@ menuBtn.textContent = 'MENU';
 const panel = css(document.createElement('div'), 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:7;background:rgba(10,12,14,0.55);touch-action:none');
 const card = css(document.createElement('div'), 'width:min(460px,90vw);max-height:88vh;overflow:auto;padding:20px;border-radius:16px;background:#f3f2ee;color:#15171a;font:14px/1.5 system-ui');
 panel.appendChild(card); document.body.append(menuBtn, panel);
-let menuOpen = false;
+let menuOpen = false, menuPin = false, menuRespawn = false;
 const paintMenu = () => {
   const fr = settings.goofy ? 'right' : 'left', bk = settings.goofy ? 'left' : 'right';
   const b = (on: boolean) => `flex:1;padding:11px 0;border-radius:10px;font:800 14px system-ui;border:1.5px solid #15171a;background:${on ? '#15171a' : 'transparent'};color:${on ? '#f3f2ee' : '#15171a'}`;
   card.innerHTML = `<div style="font:800 18px system-ui;margin-bottom:12px">Settings</div>
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STANCE</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular</button><button id="st-g" style="${b(settings.goofy)}">Goofy</button></div>
-  <div><b>Each stick is a foot.</b> ${cap(fr)} stick = front foot, ${bk} stick = back foot.</div>
-  <div><b>Push</b>: PUSH (hold to keep pushing). <b>Brake</b>: BRAKE.</div>
-  <div><b>Turn</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, keys Q / E)'}. Slow down to pivot on the spot.</div>
-  <div><b>Ollie</b>: pull the ${bk} stick down, then let it snap back. <b>Nollie</b>: ${fr} stick up, then let go.</div>
-  <div><b>Kickflip / heelflip</b>: as you pop, flick the ${fr} stick out to the ${settings.goofy ? 'right / left' : 'left / right'}.</div>
-  <div><b>Shove-it</b>: swing the ${bk} stick sideways as you pop. Both at once: varial, 360 flip.</div>
-  <div><b>Higher ollie</b>: both sticks down before the pop. <b>Manual</b>: ${bk} stick gently down while rolling.</div>
-  <div><b>Powerslide</b>: sticks pushed toward (or away from) each other. <b>Spin</b>: both sticks sideways in the air.</div>
-  <div style="margin-bottom:14px"><b>Catch</b> is automatic. <b>Grab</b>: the GRAB buttons in the air.</div>
+  <div><b>Each stick is a foot</b> (Skater XL). ${cap(fr)} stick = front foot, ${bk} stick = back foot.</div>
+  <div><b>Push</b>: PUSH, hold to keep pushing (pad A = right foot, X = left foot: the front foot is a mongo push; keys Space / Shift). <b>Brake</b>: BRAKE (pad B, key X).</div>
+  <div><b>Turn</b>: both sticks the same way sideways${input.touch ? '' : ' or LT / RT (Q / E)'}. Slow down and turn to <b>kickturn</b> (nose lifts, you pivot).</div>
+  <div><b>Ollie</b>: ${bk} stick down, let it snap back. <b>Nollie</b>: ${fr} stick up, let go. Both sticks down first for a higher pop.</div>
+  <div><b>Flips</b>: flick the ${fr} stick out as you pop (${settings.goofy ? 'right = kickflip, left = heelflip' : 'left = kickflip, right = heelflip'}). <b>Shove-it</b>: swing the ${bk} stick sideways. Both: varials, 360 flips.</div>
+  <div><b>Manual</b>: ${bk} stick part way down and hold. <b>Nose manual</b>: ${fr} stick part way up.</div>
+  <div><b>Powerslide</b>: push the sticks toward or away from each other. <b>Revert</b>: push them all the way (or add a turn) and let go past halfway; you ride away fakie. Straight after a landing counts as a landing revert.</div>
+  <div><b>Air</b>: both sticks sideways (or LT / RT) spin; the catch is automatic; GRAB (LB / RB) grabs.</div>
+  <div><b>Camera</b>: VIEW cycles low / follow / first person / board cam (pad Y, key V); ◀▶ swaps the shoulder (D-pad left / right, [ ]).</div>
+  <div style="margin-bottom:14px"><b>Respawn</b>: pad D-pad down sets the spot, up goes back (keys P / Backspace). Pad Back swaps stance.</div>
+  <div style="display:flex;gap:8px;margin-bottom:14px"><button id="pin" style="${b(false)}">Set respawn here</button><button id="resp" style="${b(false)}">Respawn</button></div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The old Descent (mountain, wingsuit) is at <a href="/legacy.html">/legacy.html</a>.</div>
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#15171a;color:#f3f2ee;font:800 14px system-ui">Back to skating</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#st-g')!.onclick = () => { saveSettings({ goofy: true }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#close')!.onclick = () => setMenu(false);
+  card.querySelector<HTMLButtonElement>('#pin')!.onclick = () => { menuPin = true; setMenu(false); };
+  card.querySelector<HTMLButtonElement>('#resp')!.onclick = () => { menuRespawn = true; setMenu(false); };
 };
 const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
 const setMenu = (o: boolean) => { menuOpen = o; panel.style.display = o ? 'flex' : 'none'; if (o) paintMenu(); };
@@ -96,10 +100,34 @@ const sound = createSound();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
 let rolled = 0;
 const bailBoard = { x: 0, z: 0, vx: 0, vz: 0, yaw: 0, spin: 0, roll: 0, on: false };
+// ---- camera views (VIEW button, V key, pad Y) and shoulder (the ◀▶ button, [ ], pad D-pad left / right) ----
+type View = 'low' | 'follow' | 'pov' | 'board';
+const VIEWS: Record<View, { fov: number; dist: number; h: number; look: number; side: number; label: string }> = {
+  low: { fov: 70, dist: 1.55, h: 0.3, look: 0.74, side: 0.18, label: 'Low (filmer)' },
+  follow: { fov: 60, dist: 2.6, h: 1.25, look: 0.9, side: 0.26, label: 'Follow' },
+  pov: { fov: 75, dist: 0, h: 0, look: 0, side: 0, label: 'First person' },
+  board: { fov: 74, dist: 0, h: 0, look: 0, side: 0, label: 'Board cam' },
+};
+const ORDER: View[] = ['low', 'follow', 'pov', 'board'];
+let view: View = (localStorage.getItem('descent.view') as View) in VIEWS ? localStorage.getItem('descent.view') as View : 'low';
+let shoulder = settings.goofy ? -1 : 1, shoulderK = shoulder;   // regular starts on the right shoulder, goofy on the left
+let pin = { x: 0, z: 0, heading: 0 };
+const tmpV = new THREE.Vector3();
+const toast = (t: string) => { s.last = { name: t, points: 0, t: 0.4 }; };
+function handleEdges() {
+  const e = input.takeEdges();
+  if (menuPin) { e.pin = true; menuPin = false; } if (menuRespawn) { e.respawn = true; menuRespawn = false; }
+  if (e.view) { view = ORDER[(ORDER.indexOf(view) + 1) % ORDER.length]; try { localStorage.setItem('descent.view', view); } catch { /* */ } toast(VIEWS[view].label); }
+  if (e.shoulder) shoulder = e.shoulder === 2 ? -shoulder : e.shoulder;
+  if (e.pin) { pin = { x: s.x, z: s.z, heading: s.heading }; toast('Respawn set'); }
+  if (e.swap) { saveSettings({ goofy: !settings.goofy }); e.respawn = true; }
+  if (e.respawn) { Object.assign(s, { x: pin.x, z: pin.z, y: 0, vx: 0, vy: 0, vz: 0, heading: pin.heading, grounded: true, bailT: 0, slideYaw: 0, fakie: false }); toast('Respawn'); }
+}
 const camPos = new THREE.Vector3(0, 1.4, 3), camLook = new THREE.Vector3(), camYaw = { v: 0 };
 
 function step(dt: number) {
   const gp = navigator.getGamepads?.().find((g) => g), st = !!gp?.buttons[9]?.pressed; if (st && !padStart) setMenu(!menuOpen); padStart = st;
+  handleEdges();
   if (menuOpen || paused) return;
   const inp = override ?? input.read();
   const wasGround = s.grounded, wasBail = s.bailT > 0;
@@ -150,14 +178,17 @@ function step(dt: number) {
   // feet move like feet: quick but not instant (a catch is a stamp of about 50 ms, a slide along the grip about 80 ms)
   const fk = Math.min(1, (free ? 30 : 20) * dt);
   pose.front.copy(prevF.lerp(pose.front, fk)); pose.back.copy(prevB.lerp(pose.back, fk));
-  pose.push = s.pushT > 0 ? Math.min(1, Math.sin(Math.PI * (1 - s.pushT / P.PUSH_T)) * 1.6) : 0;
-  pose.pushPhase = s.pushT > 0 ? 1 - s.pushT / P.PUSH_T : 0;
+  const stroke = s.pushHeld > 0.2 ? P.PUSH_T / 1.25 : P.PUSH_T;
+  pose.push = s.pushT > 0 ? Math.min(1, Math.sin(Math.PI * (1 - s.pushT / stroke)) * 1.6) : 0;
+  pose.pushPhase = s.pushT > 0 ? 1 - s.pushT / stroke : 0;
+  pose.mongo = s.mongo;
+  pose.shiftZ = s.kickK * 0.07 * (s.fakie ? -1 : 1);   // kickturn: weight over the back truck (the front one riding fakie)
 }
 
 function render() {
   const fdt = frameDt();
   const sg = s.goofy ? -1 : 1, t = s.tricks;
-  const slideYaw = s.slideK * 1.35 * (s.fakie ? -1 : 1) * sg;
+  const slideYaw = s.slideYaw;
   rig.position.set(s.x, s.y, s.z);
   rig.rotation.set(0, s.heading + slideYaw, 0);
   // board: flip about its long axis, shove-it about the vertical, pop and manual pitch, carve roll, tweaks
@@ -167,7 +198,7 @@ function render() {
   if (t.phase === 'setup') pitch = 0.06 * (t.popStick === 'tail' ? 1 : -1);
   if (s.popDelay > 0) pitch = 0.5 * (1 - s.popDelay / P.POP_DELAY) * (t.nollie ? -1 : 1);   // the tail snaps down: nose comes up
   pitch += s.manual * 0.2 + t.tweak.pitch * 0.6;
-  if (s.grounded && speedOf(s) < 1.2) pitch += Math.min(0.17, Math.abs(s.yawVel) * 0.06) * travel;   // kickturn: weight back, nose up
+  pitch += s.kickK * 0.1 * travel;   // kickturn: the nose (or tail, fakie) lifts about 6 degrees as the weight goes back
   pivot.position.set(0, DECK.TOP + motion.tuck + (s.popDelay > 0 ? 0.02 : 0), 0);
   pivot.rotation.set(pitch, sg * (t.shuv * Math.PI + t.tweak.shifty * 0.8), -s.lean * travel + motion.wobble + sg * (t.flip * Math.PI * 2 + t.tweak.roll));
   if (bailBoard.on) {   // bailed: the board rolls away on its own
@@ -182,15 +213,32 @@ function render() {
   world.follow(s.x, s.z);
   // ---- camera: behind and above, looking along the way you are rolling ----
   const v = speedOf(s);
-  const travelYaw = v > 0.6 ? Math.atan2(-s.vx, -s.vz) : s.heading + (s.fakie ? Math.PI : 0);
+  const travelYaw = v > 0.3 ? Math.atan2(-s.vx, -s.vz) : s.heading + (s.fakie ? Math.PI : 0);
   let d = travelYaw - camYaw.v; d = Math.atan2(Math.sin(d), Math.cos(d));
-  camYaw.v += d * (1 - Math.exp(-(s.grounded ? 4.5 : 1.2) * fdt));
-  const dist = 1.55 + Math.min(0.35, v * 0.04), hgt = 0.3;   // low filmer angle: the lens a foot off the ground, close behind
-  const fov = 70 + Math.min(6, Math.max(0, v - 4) * 0.5); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * 0.05; camera.updateProjectionMatrix(); }
+  // Skater XL follow cam: turns toward the travel at 10/s on the ground, not at all in the air, slowly through slides and reverts
+  const camRate = !s.grounded ? 0 : s.slideK > 0.1 || s.revertT > 0 ? 1.5 : view === 'follow' ? 10 : 6;
+  camYaw.v += d * (1 - Math.exp(-camRate * fdt));
+  shoulderK += (shoulder - shoulderK) * (1 - Math.exp(-4 * fdt));   // shoulder swap lerps at 4/s
+  const V = VIEWS[view];
+  const fov = V.fov + Math.min(6, Math.max(0, v - 4) * 0.4); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * fdt); camera.updateProjectionMatrix(); }
   const bx = Math.sin(camYaw.v), bz = Math.cos(camYaw.v);   // behind = opposite of travel
-  const want = new THREE.Vector3(s.x + bx * dist, Math.max(0.25, s.y * 0.42 + hgt), s.z + bz * dist);
-  camPos.lerp(want, 1 - Math.exp(-12 * fdt));
-  camLook.lerp(new THREE.Vector3(s.x - bx * 1.1, s.y * 0.75 + 0.74 - motion.impact * 0.05, s.z - bz * 1.1), 1 - Math.exp(-16 * fdt));   // a small dip with a hard landing
+  const rx = -bz, rz = bx;                                    // the travel's right
+  const dist = V.dist + Math.min(0.35, v * 0.04), side = V.side * shoulderK;
+  let want: THREE.Vector3, look: THREE.Vector3;
+  if (view === 'pov') {
+    rider.headWorld(tmpV);
+    want = tmpV.clone().addScaledVector(new THREE.Vector3(-bx, 0, -bz), 0.34).add(new THREE.Vector3(0, 0.06, 0)); look = want.clone().add(new THREE.Vector3(-bx * 3, -1.0, -bz * 3));   // just ahead of the face, past the front shoulder
+  } else if (view === 'board') {
+    const [nx, nz] = [-Math.sin(s.heading), -Math.cos(s.heading)], tr = s.fakie ? -1 : 1;
+    want = new THREE.Vector3(s.x - nx * 1.05 * tr, s.y + 0.14, s.z - nz * 1.05 * tr); look = new THREE.Vector3(s.x + nx * 0.4 * tr, s.y + 0.7, s.z + nz * 0.4 * tr);   // skate cam: low, riding along behind the tail
+  } else {
+    // height follows 42% of the jump (Skater XL)
+    want = new THREE.Vector3(s.x + bx * dist + rx * side, Math.max(0.22, s.y * 0.42 + V.h), s.z + bz * dist + rz * side);
+    look = new THREE.Vector3(s.x - bx * 1.1 + rx * side * 0.4, s.y * 0.75 + V.look - motion.impact * 0.05, s.z - bz * 1.1 + rz * side * 0.4);
+  }
+  const snap = view === 'pov' || view === 'board';
+  camPos.lerp(want, snap ? 1 : 1 - Math.exp(-12 * fdt));
+  camLook.lerp(look, snap ? 1 : 1 - Math.exp(-16 * fdt));
   camera.position.copy(camPos); camera.lookAt(camLook);
   if (/nose/.test(location.hash)) {   // test hook: profile from in front of the nose (shows the back bend and knee drive)
     const [nx, nz] = [-Math.sin(s.heading), -Math.cos(s.heading)];
@@ -201,7 +249,7 @@ function render() {
   }
   // ---- HUD ----
   const last = s.last;
-  if (last && last.t < 2.2) { trickEl.textContent = last.name; sub.textContent = last.points ? `+${last.points}` : 'Press on'; hud.style.opacity = last.t < 1.8 ? '1' : '0'; }
+  if (last && last.t < 2.2) { trickEl.textContent = last.name; sub.textContent = last.points ? `+${last.points}` : last.name === 'Bail' ? 'Press on' : ''; hud.style.opacity = last.t < 1.8 ? '1' : '0'; }
   else hud.style.opacity = '0';
   stat.textContent = `${(v * 3.6).toFixed(0)} km/h   ${s.score} pts${/debug/.test(location.hash) ? `   ${t.phase} ${s.grounded ? 'G' : 'A'} lean ${s.lean.toFixed(2)}` : ''}`;
   renderer.render(scene, camera);

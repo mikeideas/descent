@@ -1,4 +1,8 @@
-// Controls -> SkateInput. Two foot sticks (touch: one floating stick in each half of the screen; pad: both sticks; keys: WASD + IJKL),
+// Controls -> SkateInput, mapped like Skater XL's pad layout (docs/SKATE-PHYSICS.md, v0.19 control map).
+// Pad: sticks = feet, LT/RT turn and spin, A right-foot push, X left-foot push, B brake, LB/RB grabs, Y camera view,
+// D-pad left/right camera shoulder, D-pad down set the respawn pin, D-pad up respawn, Back swap stance (and respawn), Start menu.
+// Keys: WASD + IJKL feet, Q/E turn, Space push, Shift left-foot push, X brake, U/O grabs, V view, [ ] shoulder, P pin, Backspace respawn.
+// Two foot sticks (touch: one floating stick in each half of the screen; pad: both sticks; keys: WASD + IJKL),
 // turn (pad LT / RT, keys Q / E), push (touch PUSH, pad A, Space), brake (touch BRAKE, pad B, X), grabs (touch GRAB, pad LB / RB, U / O).
 import type { SkateInput } from './sim';
 
@@ -11,6 +15,11 @@ export function createSkateInput() {
   addEventListener('blur', () => keys.clear());
   const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
   let L = { x: 0, y: 0 }, Rr = { x: 0, y: 0 };
+  const edges = { view: false, shoulder: 0, pin: false, respawn: false, swap: false };
+  addEventListener('keydown', (e) => { if (e.repeat) return;
+    if (e.code === 'KeyV') edges.view = true; if (e.code === 'BracketLeft') edges.shoulder = -1; if (e.code === 'BracketRight') edges.shoulder = 1;
+    if (e.code === 'KeyP') edges.pin = true; if (e.code === 'Backspace') edges.respawn = true; });
+  let padPrev: boolean[] = [];
   let pushHeld = false, brakeHeld = false, grabLHeld = false, grabRHeld = false;
 
   if (touch) {
@@ -65,6 +74,8 @@ export function createSkateInput() {
     // push and brake sit in the middle, low, between the thumbs: slide a thumb over without lifting the other off its stick
     btn('PUSH', 'left:calc(50% - 96px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { pushHeld = true; }, () => { pushHeld = false; });
     btn('BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
+    btn('VIEW', 'left:calc(50% - 128px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.view = true; }, () => {});
+    btn('◀▶', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.shoulder = 2; }, () => {});
   }
 
   // keys ramp to full over ~3 steps so a key press reads as a flick with a real speed
@@ -81,6 +92,7 @@ export function createSkateInput() {
     if (Math.abs(Rr.x) > 0.02 || Math.abs(Rr.y) > 0.02) { right.x = Rr.x; right.y = Rr.y; }
     const gp = navigator.getGamepads?.().find((g) => g);
     let turn = k('KeyE') - k('KeyQ');
+    let pushL = keys.has('ShiftLeft') || keys.has('ShiftRight');
     let push = pushHeld || keys.has('Space'), brake = brakeHeld || keys.has('KeyX');
     let gL = grabLHeld || keys.has('KeyU'), gR = grabRHeld || keys.has('KeyO');
     if (gp) {
@@ -88,10 +100,16 @@ export function createSkateInput() {
       if (Math.abs(a[0]) > 0.12 || Math.abs(a[1]) > 0.12) { left.x = dz(a[0]); left.y = dz(a[1]); }
       if (Math.abs(a[2] ?? 0) > 0.12 || Math.abs(a[3] ?? 0) > 0.12) { right.x = dz(a[2]); right.y = dz(a[3]); }
       turn += (gp.buttons[7]?.value ?? 0) - (gp.buttons[6]?.value ?? 0);
-      push = push || !!gp.buttons[0]?.pressed; brake = brake || !!gp.buttons[1]?.pressed;
+      push = push || !!gp.buttons[0]?.pressed; pushL = pushL || !!gp.buttons[2]?.pressed; brake = brake || !!gp.buttons[1]?.pressed;
+      const b = gp.buttons.map((x) => !!x?.pressed), rise = (i: number) => b[i] && !padPrev[i];
+      if (rise(3)) edges.view = true; if (rise(14)) edges.shoulder = -1; if (rise(15)) edges.shoulder = 1;
+      if (rise(13)) edges.pin = true; if (rise(12)) edges.respawn = true; if (rise(8)) edges.swap = true;
+      padPrev = b;
       gL = gL || !!gp.buttons[4]?.pressed; gR = gR || !!gp.buttons[5]?.pressed;
     }
-    return { left, right, turn: Math.max(-1, Math.min(1, turn)), push, brake, grabL: gL, grabR: gR };
+    return { left, right, turn: Math.max(-1, Math.min(1, turn)), push, pushL, brake, grabL: gL, grabR: gR };
   };
-  return { read, touch };
+  /** Button presses since the last call (camera view, shoulder, pin, respawn, stance swap). */
+  const takeEdges = () => { const e = { ...edges }; edges.view = false; edges.shoulder = 0; edges.pin = false; edges.respawn = false; edges.swap = false; return e; };
+  return { read, touch, takeEdges };
 }

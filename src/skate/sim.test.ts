@@ -79,4 +79,28 @@ describe('skate sim', () => {
     if (land?.kind === 'land') expect(s.fakie).toBe(true);
     expect(land).toBeTruthy();
   });
+  it('powerslide: sticks pushed apart turn the board across; let go from a full slide and it reverts to fakie', () => {
+    const s = rolling(5);
+    run(s, I({ left: { x: -1, y: 0 }, right: { x: 1, y: 0 } }), 0.6);
+    expect(Math.abs(s.slideYaw)).toBeGreaterThan(Math.PI / 2);
+    expect(speedOf(s)).toBeLessThan(5);                    // the slide scrubs speed
+    run(s, I(), 0.6);
+    expect(s.fakie).toBe(true); expect(Math.abs(s.slideYaw)).toBeLessThan(0.05);
+    expect(s.last?.name).toMatch(/Revert/);
+  });
+  it('a half powerslide swings back the way it was', () => {
+    const s = rolling(5);
+    run(s, I({ left: { x: -0.5, y: 0 }, right: { x: 0.5, y: 0 } }), 0.6);
+    run(s, I(), 0.6);
+    expect(s.fakie).toBe(false);
+  });
+  it('kickturn: slow plus a turn lifts the nose and pivots', () => {
+    const s = newSkater(); run(s, I({ turn: 1 }), 0.4);
+    expect(s.kickK).toBeGreaterThan(0.8); expect(s.heading).toBeLessThan(-0.6);
+  });
+  it('X pushes with the left foot: a mongo push for regular, a normal one for goofy', () => {
+    const a = newSkater(); run(a, I({ pushL: true }), 0.1); expect(a.mongo).toBe(true);
+    const b = newSkater(true); run(b, I({ pushL: true }), 0.1); expect(b.mongo).toBe(false);
+    const c = newSkater(); run(c, I({ push: true }), 0.1); expect(c.mongo).toBe(false);
+  });
 });
