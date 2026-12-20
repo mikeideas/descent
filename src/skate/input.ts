@@ -1,0 +1,97 @@
+// Controls -> SkateInput. Two foot sticks (touch: one floating stick in each half of the screen; pad: both sticks; keys: WASD + IJKL),
+// turn (pad LT / RT, keys Q / E), push (touch PUSH, pad A, Space), brake (touch BRAKE, pad B, X), grabs (touch GRAB, pad LB / RB, U / O).
+import type { SkateInput } from './sim';
+
+const SIZE = 140, KNOB = 60, R = 46; // px: ring, knob, full deflection
+
+export function createSkateInput() {
+  const keys = new Set<string>();
+  addEventListener('keydown', (e) => { keys.add(e.code); if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
+  addEventListener('keyup', (e) => keys.delete(e.code));
+  addEventListener('blur', () => keys.clear());
+  const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+  let L = { x: 0, y: 0 }, Rr = { x: 0, y: 0 };
+  let pushHeld = false, brakeHeld = false, grabLHeld = false, grabRHeld = false;
+
+  if (touch) {
+    const css = (el: HTMLElement, st: string) => { el.style.cssText = st; return el; };
+    const mkStick = (side: 'left' | 'right') => {
+      const ring = css(document.createElement('div'),
+        `position:fixed;width:${SIZE}px;height:${SIZE}px;border-radius:50%;pointer-events:none;z-index:3;` +
+        'background:rgba(20,22,26,0.10);border:2px solid rgba(20,22,26,0.35)');
+      const knob = css(document.createElement('div'),
+        `position:absolute;left:${(SIZE - KNOB) / 2}px;top:${(SIZE - KNOB) / 2}px;width:${KNOB}px;height:${KNOB}px;border-radius:50%;` +
+        'background:rgba(20,22,26,0.45);pointer-events:none');
+      ring.appendChild(knob);
+      const zone = css(document.createElement('div'),
+        `position:fixed;${side}:0;top:0;width:50vw;height:100vh;touch-action:none;z-index:2;-webkit-user-select:none;user-select:none`);
+      document.body.append(zone, ring);
+      const home = () => {
+        const x = side === 'left' ? 34 : innerWidth - 34 - SIZE, y = innerHeight - 30 - SIZE;
+        ring.style.left = `${x}px`; ring.style.top = `${y}px`; ring.style.opacity = '0.7';
+      };
+      home(); addEventListener('resize', home);
+      const st = { x: 0, y: 0, id: -1, ox: 0, oy: 0 };
+      const mv = (e: PointerEvent) => {
+        let dx = e.clientX - st.ox, dy = e.clientY - st.oy; const m = Math.hypot(dx, dy);
+        if (m > R) { dx = dx / m * R; dy = dy / m * R; }
+        st.x = dx / R; st.y = dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`;
+      };
+      zone.addEventListener('pointerdown', (e) => {
+        if (st.id !== -1) return; st.id = e.pointerId; zone.setPointerCapture(e.pointerId);
+        st.ox = e.clientX; st.oy = e.clientY;   // the stick centres under the thumb wherever it lands
+        ring.style.left = `${st.ox - SIZE / 2}px`; ring.style.top = `${st.oy - SIZE / 2}px`; ring.style.opacity = '1'; mv(e); e.preventDefault();
+      });
+      zone.addEventListener('pointermove', (e) => { if (e.pointerId === st.id) mv(e); });
+      const up = (e: PointerEvent) => { if (e.pointerId !== st.id) return; st.id = -1; st.x = st.y = 0; knob.style.transform = ''; home(); };
+      zone.addEventListener('pointerup', up); zone.addEventListener('pointercancel', up);
+      return st;
+    };
+    const sl = mkStick('left'), sr = mkStick('right');
+    L = sl; Rr = sr;
+    const btn = (label: string, pos: string, w: number, h: number, onDown: () => void, onUp: () => void) => {
+      const b = css(document.createElement('div'),
+        `position:fixed;${pos};width:${w}px;height:${h}px;border-radius:${h / 2}px;background:rgba(20,22,26,0.14);border:2px solid rgba(20,22,26,0.45);` +
+        'touch-action:none;z-index:4;display:flex;align-items:center;justify-content:center;' +
+        'font:800 12px system-ui;letter-spacing:.1em;color:rgba(20,22,26,0.85);-webkit-user-select:none;user-select:none');
+      b.textContent = label; document.body.appendChild(b);
+      b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); b.style.background = 'rgba(20,22,26,0.4)'; onDown(); e.preventDefault(); e.stopPropagation(); });
+      const off = () => { b.style.background = 'rgba(20,22,26,0.14)'; onUp(); };
+      b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off);
+    };
+    const top = 'calc(12px + env(safe-area-inset-top))';
+    btn('GRAB', `left:calc(14px + env(safe-area-inset-left));top:${top}`, 84, 52, () => { grabLHeld = true; }, () => { grabLHeld = false; });
+    btn('GRAB', `right:calc(14px + env(safe-area-inset-right));top:${top}`, 84, 52, () => { grabRHeld = true; }, () => { grabRHeld = false; });
+    // push and brake sit in the middle, low, between the thumbs: slide a thumb over without lifting the other off its stick
+    btn('PUSH', 'left:calc(50% - 96px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { pushHeld = true; }, () => { pushHeld = false; });
+    btn('BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
+  }
+
+  // keys ramp to full over ~3 steps so a key press reads as a flick with a real speed
+  const kb = { lx: 0, ly: 0, rx: 0, ry: 0 };
+  const ramp = (cur: number, want: number) => cur + Math.max(-0.34, Math.min(0.34, want - cur));
+  const k = (c: string) => keys.has(c) ? 1 : 0;
+  const dz = (v: number) => Math.abs(v) < 0.12 ? 0 : v;
+
+  const read = (): SkateInput => {
+    kb.ly = ramp(kb.ly, k('KeyS') - k('KeyW')); kb.lx = ramp(kb.lx, k('KeyD') - k('KeyA'));
+    kb.ry = ramp(kb.ry, k('KeyK') - k('KeyI')); kb.rx = ramp(kb.rx, k('KeyL') - k('KeyJ'));
+    const left = { x: kb.lx, y: kb.ly }, right = { x: kb.rx, y: kb.ry };
+    if (Math.abs(L.x) > 0.02 || Math.abs(L.y) > 0.02) { left.x = L.x; left.y = L.y; }
+    if (Math.abs(Rr.x) > 0.02 || Math.abs(Rr.y) > 0.02) { right.x = Rr.x; right.y = Rr.y; }
+    const gp = navigator.getGamepads?.().find((g) => g);
+    let turn = k('KeyE') - k('KeyQ');
+    let push = pushHeld || keys.has('Space'), brake = brakeHeld || keys.has('KeyX');
+    let gL = grabLHeld || keys.has('KeyU'), gR = grabRHeld || keys.has('KeyO');
+    if (gp) {
+      const a = gp.axes;
+      if (Math.abs(a[0]) > 0.12 || Math.abs(a[1]) > 0.12) { left.x = dz(a[0]); left.y = dz(a[1]); }
+      if (Math.abs(a[2] ?? 0) > 0.12 || Math.abs(a[3] ?? 0) > 0.12) { right.x = dz(a[2]); right.y = dz(a[3]); }
+      turn += (gp.buttons[7]?.value ?? 0) - (gp.buttons[6]?.value ?? 0);
+      push = push || !!gp.buttons[0]?.pressed; brake = brake || !!gp.buttons[1]?.pressed;
+      gL = gL || !!gp.buttons[4]?.pressed; gR = gR || !!gp.buttons[5]?.pressed;
+    }
+    return { left, right, turn: Math.max(-1, Math.min(1, turn)), push, brake, grabL: gL, grabR: gR };
+  };
+  return { read, touch };
+}

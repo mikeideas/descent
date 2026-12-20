@@ -1,0 +1,181 @@
+// The skateboard simulation: pure, deterministic, metres and seconds, fixed step. No rendering here.
+// The board rolls only along its length (the wheels grip), turns by leaning (truck geometry), slows by rolling resistance and air drag,
+// speeds up by pushing, pops into the air from the dual-stick trick system (./tricks.ts), and lands or bails.
+// Constants and their sources: docs/SKATE-PHYSICS.md.
+import { newTricks, stepTricks, stanceSticks, leanInput, type Stick, type TrickEvent, type TrickState } from './tricks';
+
+export const G = 9.81;
+export const P = {
+  WHEELBASE: 0.362,          // m (14.25")
+  KINGPIN: 0.785,            // rad, 45 degree trucks
+  LEAN_MAX: 0.24,            // rad, the most the deck rolls under a hard carve (about 14 degrees)
+  LEAN_TAU: 0.11,            // s, how quickly the deck follows the rider's lean
+  GRIP: 1.3,                 // sideways grip cap (g): above real urethane (~0.75) so fast carves still bite, as in Skater XL
+  TURN_RATE: 3.0,            // rad/s at full input: Skater XL's board yaw rate (decompiled early-access code), the same at any speed
+  TURN_ACC: 16,              // rad/s^2, how fast the turn rate builds and settles
+  CROUCH_TURN: 0.3,          // setting up a pop cuts the turn (Skater XL 0.5, Session-style clone 0.2)
+  CRR: 0.009,                // rolling resistance, hard urethane on smooth concrete (assumed: no measurement exists; cars 0.010-0.015)
+  DRAG: 0.0045,              // per metre: 0.5 * rho * CdA / mass (CdA 0.5 m^2, 75 kg)
+  PUSH_DV: 1.8,              // m/s added by one push at low speed (clones: 2.0 to 2.4)
+  PUSH_MAX: 7.0,             // m/s, pushes add nothing past this (Skater XL topSpeed default)
+  PUSH_T: 0.62,              // s, one push stroke (foot down, kick, foot back on the board)
+  BRAKE: 2.6,                // m/s^2, foot brake (heel dragging)
+  SLIDE_MU: 0.55,            // powerslide: urethane sliding on concrete
+  POP_V: 3.0,                // m/s, vertical take-off speed of a normal ollie (about 0.46 m, 0.61 s up)
+  POP_HIGH: 0.8,             // m/s extra for a full high pop (about 0.72 m)
+  LAND_OK: 0.45,             // rad, board-to-travel mismatch landed clean (forward or fakie)
+  LAND_MAX: 1.45,            // rad, past this the landing is a bail (Skater XL corrects up to about 90 degrees)
+  BAIL_T: 1.4,               // s on the ground after a bail before the rider is back on the board
+};
+
+export interface SkateInput {
+  left: Stick; right: Stick;   // y down positive
+  turn: number;                // triggers / keys, -1..1, + = turn right (relative to the way you are rolling)
+  push: boolean;               // held: keeps pushing, one stroke after another
+  brake: boolean;
+  grabL: boolean; grabR: boolean;
+}
+
+export interface Skater {
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  heading: number;      // yaw of the nose (three.js rotation.y: 0 = nose toward -z)
+  takeoff: number;      // heading at the pop (body spin is measured from it)
+  lean: number;         // deck roll, rad (+ = right edge of the board down... see rollOf)
+  steer: number;        // -1..1 the turn being asked for (after stance mapping)
+  yawVel: number;       // rad/s, the board's turn rate on the ground
+  grounded: boolean;
+  fakie: boolean;       // rolling tail first
+  pushT: number;        // > 0 during a push stroke (counts down)
+  pushes: number;
+  braking: boolean;
+  slideK: number;       // 0..1 into a powerslide
+  manual: number;       // -1 nose manual, 0, +1 manual (eased)
+  bailT: number;        // > 0: bailed, counting down
+  airT: number;
+  goofy: boolean;
+  tricks: TrickState;
+  last: { name: string; points: number; t: number } | null;
+  score: number;
+  combo: number;
+}
+
+export function newSkater(goofy = false): Skater {
+  return {
+    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, takeoff: 0, lean: 0, steer: 0, yawVel: 0, grounded: true, fakie: false,
+    pushT: 0, pushes: 0, braking: false, slideK: 0, manual: 0, bailT: 0, airT: 0, goofy, tricks: newTricks(), last: null, score: 0, combo: 0,
+  };
+}
+
+/** Unit vector of the nose on the ground (x, z). */
+export const noseDir = (h: number): [number, number] => [-Math.sin(h), -Math.cos(h)];
+/** Signed speed along the board: + rolling nose first. */
+export const alongSpeed = (s: Skater) => { const [nx, nz] = noseDir(s.heading); return s.vx * nx + s.vz * nz; };
+export const speedOf = (s: Skater) => Math.hypot(s.vx, s.vz);
+/** Turn curvature (1/m) of a skateboard leaning phi: both trucks steer, each by atan(tan(phi) sin(kingpin)). */
+export const curvature = (phi: number) => 2 * Math.tan(phi) * Math.sin(P.KINGPIN) / P.WHEELBASE;
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/** One fixed step. Returns the trick events (pop, land, bail, grab, manual). */
+export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[] {
+  const tin = { ...stanceSticks(inp.left, inp.right, inp.turn, s.goofy), grabL: s.goofy ? inp.grabR : inp.grabL, grabR: s.goofy ? inp.grabL : inp.grabR };
+  const sg = s.goofy ? -1 : 1;
+  if (s.bailT > 0) {
+    s.bailT -= dt;
+    const v = speedOf(s), dv = Math.min(v, 6 * dt); if (v > 1e-6) { s.vx -= s.vx / v * dv; s.vz -= s.vz / v * dv; }
+    s.x += s.vx * dt; s.z += s.vz * dt; s.y = 0; s.vy = 0; s.grounded = true;
+    if (s.bailT <= 0) { s.bailT = 0; s.tricks = newTricks(); s.vx = s.vz = 0; s.fakie = false; }
+    return [];
+  }
+  // the turn asked for, + = right relative to the travel direction: triggers, else both sticks the same way.
+  // stanceSticks mirrored the sticks for goofy; undo it so screen-right is right for both stances.
+  s.steer = leanInput(tin) * sg;
+  const ev = stepTricks(s.tricks, tin, s.grounded, dt);
+  for (const e of ev) {
+    if (e.kind === 'pop') {
+      s.grounded = false; s.vy = P.POP_V + P.POP_HIGH * e.power; s.takeoff = s.heading; s.airT = 0; s.pushT = 0;
+    }
+  }
+  const phase = s.tricks.phase;
+
+  if (s.grounded) {
+    const [nx, nz] = noseDir(s.heading);
+    let v = s.vx * nx + s.vz * nz;                  // along the board
+    const travel = v < -0.05 ? -1 : v > 0.05 ? 1 : (s.fakie ? -1 : 1);
+    s.fakie = travel < 0;
+    // powerslide: the board turns sideways and scrubs speed
+    const sliding = s.tricks.slide && Math.abs(v) > 1.2 && phase === 'ride';
+    s.slideK += ((sliding ? 1 : 0) - s.slideK) * Math.min(1, 9 * dt);
+    // lean toward the turn (truck geometry turns the board); the deck roll is lean (+ = toward the right of travel)
+    const want = phase === 'ride' && !sliding ? s.steer * P.LEAN_MAX : 0;
+    s.lean += (want - s.lean) * (1 - Math.exp(-dt / P.LEAN_TAU));
+    const speed = Math.abs(v);
+    // turn: the yaw rate eases toward 3 rad/s x input (Skater XL), so turns are tight when slow and wide when fast;
+    // past the wheels' grip (v x yaw rate > GRIP x g) it is capped
+    const ask = sliding ? 0 : -s.steer * P.TURN_RATE * (phase === 'setup' ? P.CROUCH_TURN : 1);
+    const cap = P.GRIP * G / Math.max(0.3, speed);
+    const target = Math.max(-cap, Math.min(cap, ask));
+    s.yawVel += Math.max(-P.TURN_ACC * dt, Math.min(P.TURN_ACC * dt, target - s.yawVel));
+    const yawRate = s.yawVel;
+    s.heading = wrap(s.heading + yawRate * dt);
+    // speed: rolling resistance, air drag, braking, powerslide, pushing
+    let dec = P.CRR * G + P.DRAG * v * v;
+    s.braking = inp.brake && phase === 'ride' && speed > 0.05;
+    if (s.braking) dec += P.BRAKE;
+    dec += s.slideK * P.SLIDE_MU * G * 0.55;
+    if (s.manual) dec += 0.15;
+    if (s.manual) s.yawVel *= 0.8;
+    v = Math.sign(v) * Math.max(0, speed - dec * dt);
+    // push: a stroke at a time while the button is held, on the ground, riding normally
+    if (s.pushT > 0) s.pushT -= dt;
+    if (inp.push && s.pushT <= 0 && phase === 'ride' && !sliding && !s.manual) { s.pushT = P.PUSH_T; s.pushes++; }
+    if (s.pushT > P.PUSH_T * 0.35 && s.pushT < P.PUSH_T * 0.75) {  // the foot is on the ground kicking for 40% of the stroke
+      const gain = P.PUSH_DV / (P.PUSH_T * 0.4) * Math.max(0, 1 - Math.abs(v) / P.PUSH_MAX);
+      v += travel * gain * dt;
+    }
+    const [nx2, nz2] = noseDir(s.heading);
+    s.vx = nx2 * v; s.vz = nz2 * v;
+    s.y = 0; s.vy = 0;
+    s.manual += ((s.tricks.manual) - s.manual) * Math.min(1, 10 * dt);
+  } else {
+    s.airT += dt;
+    s.vy -= G * dt;
+    s.lean *= Math.max(0, 1 - 6 * dt);
+    s.yawVel = 0;
+    s.slideK *= Math.max(0, 1 - 9 * dt);
+    s.manual = 0;
+    // body spin (from the trick system) turns rider and board together
+    s.heading = wrap(s.takeoff + s.tricks.spin * sg);
+  }
+  s.x += s.vx * dt; s.z += s.vz * dt; s.y += s.vy * dt;
+
+  if (!s.grounded && s.y <= 0 && s.vy < 0) {
+    s.y = 0; s.vy = 0; s.grounded = true;
+    // the trick system judges the landing this same step
+    const lev = stepTricks(s.tricks, tin, true, 1e-4);
+    ev.push(...lev);
+    const v = speedOf(s);
+    if (lev.some((e) => e.kind === 'bail')) bail(s);
+    else {
+      // which way does the board point against the travel? clean forward / fakie, a scrub, or a bail
+      const travelYaw = Math.atan2(-s.vx, -s.vz);
+      const off = wrap(s.heading - travelYaw), offFwd = Math.abs(off), offBack = Math.PI - offFwd;
+      const mis = Math.min(offFwd, offBack);
+      if (v > 0.8 && mis > P.LAND_MAX) { bail(s); ev.push({ kind: 'bail', why: 'sideways' }); }
+      else {
+        const keep = mis < P.LAND_OK ? 0.97 : Math.cos(mis);
+        s.fakie = offBack < offFwd;
+        // the wheels set the board rolling along itself
+        const [nx, nz] = noseDir(s.heading), dir = s.fakie ? -1 : 1;
+        s.vx = nx * dir * v * keep; s.vz = nz * dir * v * keep;
+        for (const e of lev) if (e.kind === 'land') {
+          s.combo++; s.score += e.points; s.last = { name: e.name, points: e.points, t: 0 };
+        }
+      }
+    }
+  }
+  if (s.last) s.last.t += dt;
+  return ev;
+}
+
+function bail(s: Skater) { s.bailT = P.BAIL_T; s.combo = 0; s.pushT = 0; s.last = { name: 'Bail', points: 0, t: 0 }; }
