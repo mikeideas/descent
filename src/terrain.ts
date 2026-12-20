@@ -5,12 +5,6 @@ export const PEAK_H = 8000;      // summit height: steep enough that the whole d
 export const LAKE_R = 300;
 export const GORGE_Z = -16800;   // where the sun sits, between the cliffs
 
-import { settings } from './core/settings';
-/** Flat ground (Michael, 2026-12-19: "try something on flat ground, this is too intense going downhill"): a level plain with the
- *  kickers and rails, ranges far off on both sides. The default; MENU > Where switches to the mountain. #flat / #mountain override. */
-const hashWorld = typeof location !== 'undefined' ? /[#&](flat|mountain)\b/.exec(location.hash)?.[1] : undefined;
-export const FLAT = typeof location !== 'undefined' && (hashWorld ? hashWorld === 'flat' : settings.world === 'flat');
-export const FLAT_H = 300;
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 
@@ -72,7 +66,7 @@ export const MOGUL_W = 22, MOGUL_H = 2.6;
 export interface Section { k: number; local: number; side: number; fade: number; size: number }
 /** The feature section at run distance d (metres down from the summit), or null. The wave grows along the section, so it peels. */
 export function sectionAt(d: number): Section | null {
-  if (FLAT || d < SEC_START || d > RUN - 2800) return null;
+  if (d < SEC_START || d > RUN - 2800) return null;
   const k = Math.floor((d - SEC_START) / SEC_EVERY), local = d - SEC_START - k * SEC_EVERY;
   if (local > SEC_LEN) return null;
   const fade = smooth(0, 60, local) * (1 - smooth(SEC_LEN - 60, SEC_LEN, local));
@@ -97,10 +91,6 @@ export function hillField(x: number, z: number): number {
 }
 
 function baseHeight(x: number, z: number): number {
-  if (FLAT) {
-    const ao = Math.abs(x - pathX(z)), far = smooth(500, 2600, ao);
-    return FLAT_H + smooth(320, 900, ao) * ((fbm(x / 800, z / 800) - 0.2) * (60 + 1500 * far) + far * 2200 * (0.4 + fbm(x / 2400 + 9, z / 2400)));
-  }
   const d = Math.min(RUN + 600, Math.max(-600, -z));
   let h = centreHeight(d);
   const xc = pathX(z), off = x - xc, ao = Math.abs(off);

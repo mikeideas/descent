@@ -11,8 +11,7 @@ export interface Controls {
   grabL: boolean; grabR: boolean; turn: number;
 }
 
-import { settings } from './settings';
-import { FLAT } from '../terrain';
+import { settings, onSettings } from './settings';
 
 const SIZE = 150, KNOB = 64, R = 48; // px
 
@@ -24,7 +23,7 @@ export function createInput() {
 
   let sx = 0, sy = 0;           // left stick deflection -1..1 (y: down positive)
   let rx = 0, ry = 0, tapHopP = false, tapDoubleP = false, lastTapR = 0;   // right stick
-  let flareHeld = false, grabLHeld = false, grabRHeld = false, tiltTurn = 0;
+  let flareHeld = false, grabLHeld = false, grabRHeld = false, padHeld = 0, padTurn = 0, tiltTurn = 0;
   let stickRead = () => {};
 
   const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -87,10 +86,15 @@ export function createInput() {
     const top = 'calc(46px + env(safe-area-inset-top))';
     btn('GRAB', `left:calc(16px + env(safe-area-inset-left));top:${top}`, 78, '244,239,224', () => { grabLHeld = true; }, () => { grabLHeld = false; });
     btn('GRAB', `right:calc(16px + env(safe-area-inset-right));top:${top}`, 78, '244,239,224', () => { grabRHeld = true; }, () => { grabRHeld = false; });
-    btn(FLAT ? 'PUSH' : 'BOOST', `right:calc(104px + env(safe-area-inset-right));top:calc(56px + env(safe-area-inset-top))`, 58, '255,214,140', () => { boostP = true; });
+    btn('BOOST', `right:calc(104px + env(safe-area-inset-right));top:calc(56px + env(safe-area-inset-top))`, 58, '255,214,140', () => { boostP = true; });
     interactLabel = btn('OFF BOARD', `left:calc(104px + env(safe-area-inset-left));top:calc(56px + env(safe-area-inset-top))`, 58, '244,239,224', () => { interactP = true; });
     interactLabel.style.fontSize = '9px';
-    // Optional extra steering: tilting the phone like a wheel (MENU > Steering). Both sticks the same way always turn.
+    // Turning (a pad's triggers): two TURN pads between the sticks, or tilting the phone like a wheel (picked in the menu).
+    const padL = btn('◀', 'left:calc(50% - 96px);bottom:calc(22px + env(safe-area-inset-bottom))', 84, '232,181,102', () => { padHeld = -1; }, () => { if (padHeld < 0) padHeld = 0; });
+    const padR = btn('▶', 'left:calc(50% + 12px);bottom:calc(22px + env(safe-area-inset-bottom))', 84, '232,181,102', () => { padHeld = 1; }, () => { if (padHeld > 0) padHeld = 0; });
+    padL.style.fontSize = padR.style.fontSize = '26px';
+    const showPads = () => { const on = settings.steer === 'pads'; padL.style.display = padR.style.display = on ? 'flex' : 'none'; if (!on) padHeld = 0; };
+    showPads(); onSettings(showPads);
     addEventListener('deviceorientation', (e) => {
       // Landscape: the wheel tilt is the device's beta (portrait front-back axis); its sign flips with the side the phone is turned to.
       const ang = (screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0) as number;
@@ -101,7 +105,10 @@ export function createInput() {
   }
 
   const touchTurn = () => {
-    return touch && settings.steer === 'tilt' ? tiltTurn : 0;
+    if (!touch) return 0;
+    if (settings.steer === 'tilt') return tiltTurn;
+    padTurn += Math.max(-0.12, Math.min(0.12, padHeld - padTurn));   // ramps to full in about 8 steps, like a trigger squeezed
+    return padTurn;
   };
   const read = (): Controls => {
     stickRead();

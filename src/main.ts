@@ -28,7 +28,7 @@ import { terrainMaterial, rockMaterial, groundColour, createGroundTiles, boulder
 import { uniform, pass, uv, vec2, float } from 'three/tsl';
 import { stepFoot, newFoot, FOOT, JOG, SPRINT } from './foot';
 import { sectionAt, WAVE_IN, WAVE_X } from './terrain';
-import { FLAT, heightAt, baseHeightAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
+import { heightAt, baseHeightAt, grain, VALLEY_Z, LAKE_R, GORGE_Z, RAMP_FIRST, RAMP_SPACING, RAMP_COUNT, RAMP_H, RAMP_RUN, rampX, rampZ, pathX } from './terrain';
 
 let tier: Tier = (/tier=(low|medium|high)/.exec(location.hash)?.[1] as Tier | undefined) ?? pickTier(); // #tier=low forces a tier (testing)
 const renderer = new THREE.WebGPURenderer({ antialias: true });
@@ -557,7 +557,6 @@ const brd = { x: 0, y: 0, z: 0, yaw: 0, sp: 0 };
 const BOARD_REACH = 11;
 const BOOST_T = 1.1, BOOST_ACC = 42; // seconds, units/s² of surge
 const trk = newTricks();
-let pushT = 0; const PUSH_ACC = 26, PUSH_MAX = 30;   // flat-ground push: up to about 12 m/s
 let lastTin: TrickInput = { nose: { x: 0, y: 0 }, tail: { x: 0, y: 0 } };   // sticks of the last step, for the rider's feet
 let c0grab = '';   // which hand is grabbing ('L' front, 'R' back) for the rider's arm reach
 let fakie = false, manualT = 0, sliding = false, bailT = 0;
@@ -785,14 +784,7 @@ function step(dt: number) {
     if (bailT > 0) bailT -= dt;
   }
   // Boost (BOOST button, a quick tap on the stick, B, or pad B): spends stardust for a surge of speed along the line of travel.
-  // Flat ground: the same button pushes (Skater XL's push): free, a 0.45 s kick toward cruising speed.
-  if (FLAT && !onFoot && flight.grounded && c.boost) pushT = 0.45;
-  if (pushT > 0) {
-    pushT -= dt;
-    const sp = Math.hypot(flight.vx, flight.vz), k = Math.min(Math.max(sp, PUSH_MAX), sp + PUSH_ACC * dt) / Math.max(sp, 1);
-    flight.vx *= k; flight.vz *= k;
-  }
-  if (!(FLAT && !onFoot) && c.boost && boostT <= 0 && dust >= 0.25) {
+  if (c.boost && boostT <= 0 && dust >= 0.25) {
     dust -= 0.3; boostT = BOOST_T; bus.emit('spectrum', 'updraft');
     if (onFoot && flight.grounded) foot.sp = Math.min(SPRINT * 1.7, Math.max(foot.sp, 0) + 22);   // on foot: a dash
   }

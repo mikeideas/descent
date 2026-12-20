@@ -7,7 +7,7 @@
 // right stick = tail (back) foot. "setup" = how far a stick is pushed toward the end of the board under that foot:
 // tail stick DOWN, nose stick UP.
 //
-// Riding   turn: both sticks the same way sideways, or the triggers (LT / RT, or tilt). One stick alone slides that foot.
+// Riding   turn: the triggers (LT / RT, touch: tilt or the turn pads). The sticks never steer; sideways they slide that foot.
 //          powerslide: sticks pushed opposite ways sideways (toward or away from each other)
 //          manual: tail stick gently down (0.15..0.75); nose manual: nose stick gently up
 //          pump: tail stick up or nose stick down, then release (main.ts gives speed on a downslope)
@@ -20,7 +20,7 @@
 //          (0.12 s after the pop, +0.08 s once a flip is seen). Toward the heel side (screen-left for regular) = kickflip,
 //          toe side = heelflip. A fast, straight-sideways flick spins it twice.
 // Scoop    the pop stick moving sideways during setup/window: heel side = backside shove-it, toe side = frontside; a big or fast scoop = 360.
-// Spin     in the air, both sticks the same way sideways (or the triggers) turn the body up to 7 rad/s.
+// Spin     in the air, the triggers turn the body up to 7 rad/s (frontside/backside 180, 360...).
 // Catch    automatic, as in Skater XL: once the window is over and the board has finished its flip and scoop, the feet catch it.
 //          Once caught the board
 //          settles flat and the sticks tilt it: same way sideways = roll to an edge, both outward = shifty (toes to the line), y = pitch.
@@ -194,7 +194,7 @@ export function stepTricks(st: TrickState, inp: TrickInput, grounded: boolean, d
       st.flip += (Math.round(st.flip) - st.flip) * Math.min(1, 14 * dt); st.shuv += (Math.round(st.shuv) - st.shuv) * Math.min(1, 14 * dt);
       const k = Math.min(1, 10 * dt);
       st.tweak.pitch += ((nose.y + tail.y) * 0.35 - st.tweak.pitch) * k;                  // both sticks down = nose up (radians)
-      st.tweak.roll += (sp ? 0 : (nose.x + tail.x) * 0.22 - st.tweak.roll) * k;          // one stick sideways rolls the board (both = spin)
+      st.tweak.roll += ((nose.x + tail.x) * 0.22 - st.tweak.roll) * k;                   // both sticks the same way: board rolls to an edge
       st.tweak.shifty += ((tail.x - nose.x) * 0.45 - st.tweak.shifty) * k;               // both outward: toes turn toward the line (shifty)
       if (inp.grabL || inp.grabR) {
         const front = !!inp.grabL && !inp.grabR, sh = Math.abs(st.tweak.shifty) > 0.15;
@@ -232,21 +232,13 @@ export function stanceSticks(left: Stick, right: Stick, turn: number, goofy: boo
   return { nose: mir(goofy ? right : left), tail: mir(goofy ? left : right), turn: turn * sg };
 }
 
-/** Both sticks pushed the same way sideways (-1..1): Michael's turn (2026-12-19), rate follows the smaller stick. */
-export function bothSticks(inp: TrickInput): number {
-  const a = inp.nose.x, b = inp.tail.x;
-  if (Math.sign(a) !== Math.sign(b) || Math.abs(a) < 0.3 || Math.abs(b) < 0.3) return 0;
-  return Math.sign(a) * Math.min(1, Math.min(Math.abs(a), Math.abs(b)) * 1.15);
-}
-
-/** Air spin input: the triggers, else both sticks the same way sideways (+ = frontside for regular stance). */
+/** Air spin input: the triggers only (-1..1, + = frontside for regular stance). In Skater XL the sticks never spin or steer. */
 export function spinInput(inp: TrickInput): number {
   const t = inp.turn ?? 0;
-  return Math.abs(t) > 0.1 ? Math.max(-1, Math.min(1, t)) : bothSticks(inp);
+  return Math.abs(t) > 0.1 ? Math.max(-1, Math.min(1, t)) : 0;
 }
 
-/** Ground turn: the triggers, else both sticks the same way sideways. One stick alone just slides that foot;
- *  sticks opposite ways are the powerslide. */
+/** Ground turn: the triggers only (Skater XL turns with LT / RT; sideways on a stick just slides that foot). */
 export function leanInput(inp: TrickInput): number {
   return spinInput(inp);
 }
