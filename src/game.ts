@@ -51,7 +51,7 @@ export function createGame() {
   #gmult{display:inline-block;margin-top:3px;font-size:15px;font-weight:800;color:#ffd27a}
   #gbar{width:110px;height:4px;background:rgba(255,255,255,.2);border-radius:2px;margin:4px auto 0;overflow:hidden}
   #gbar i{display:block;height:100%;background:#ffd27a;width:0}
-  #ggoals{bottom:calc(10px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:10px;opacity:.75;max-width:230px;text-align:center}
+  #ggoals{top:calc(max(10px,env(safe-area-inset-top)) + 26px);left:12px;font-size:11px;opacity:.9;max-width:210px}
   #ggoals div{margin-bottom:2px}
   #gpop{top:27%;left:50%;transform:translateX(-50%);font-size:17px;font-weight:800;letter-spacing:.12em;text-align:center;opacity:0;transition:opacity .3s}
   #gbiome{top:13%;left:50%;transform:translateX(-50%);text-align:center;opacity:0;transition:opacity 1.2s;font-size:13px;letter-spacing:.35em}
@@ -81,8 +81,6 @@ export function createGame() {
     orb() { st.orbs++; total++; const up = bump(); st.maxCombo = Math.max(st.maxCombo, mult); addScore(10); chime(Math.min(11, combo % 12)); return up; },
     gate() { st.gates++; bump(3); st.maxCombo = Math.max(st.maxCombo, mult); addScore(100); pop('GATE +' + 100 * mult); tone(0, 0.6, 0.08); tone(7, 0.7, 0.06); tone(12, 0.9, 0.05); },
     near() { st.near++; bump(1); addScore(50); pop('NEAR MISS'); tone(24, 0.15, 0.05, 'triangle'); },
-    /** A bail: the combo is lost. */
-    bail(why: string) { combo = 0; comboT = 0; mult = 1; pop('BAIL · ' + why.toUpperCase()); tone(-12, 0.4, 0.06, 'triangle'); },
     /** A named move (barrel, mogul landing): combo, points and a popup. */
     trick(name: string, points: number, combo = 1) { bump(combo); addScore(points); pop(`${name} +${Math.round(points * mult)}`); tone(14, 0.35, 0.06); tone(21, 0.5, 0.04); },
     /** Call every sim step. */

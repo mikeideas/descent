@@ -73,23 +73,6 @@ export function sectionAt(d: number): Section | null {
   return { k, local, side: k % 2 ? 1 : -1, fade, size: 0.55 + 0.45 * Math.sin(Math.PI * local / SEC_LEN) };
 }
 
-export const HILL_CELL = 70;
-/** Height of the hill field at (x, z): the tallest of the nearby hills (they don't stack). */
-export function hillField(x: number, z: number): number {
-  const ix = Math.floor(x / HILL_CELL), iz = Math.floor(z / HILL_CELL);
-  let top = 0;
-  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-    const cx = ix + i, cz = iz + j;
-    const hx = (cx + 0.2 + 0.6 * hash(cx, cz)) * HILL_CELL, hz = (cz + 0.2 + 0.6 * hash(cx + 17, cz - 9)) * HILL_CELL;
-    // one story (~8 units, 3 m) 45%, two story (~15, 6 m) 35%, three story (~23, 9 m) 20%; taller hills are wider so their faces stay rideable
-    const pick = hash(cx + 7, cz + 41), H = (pick < 0.45 ? 8 : pick < 0.8 ? 15 : 23) * (0.85 + 0.3 * hash(cx - 3, cz - 77));
-    const R = 22 + H * 0.65 + 8 * hash(cx - 31, cz + 5);
-    const dd = Math.hypot(x - hx, z - hz); if (dd >= R) continue;
-    top = Math.max(top, H * 0.5 * (1 + Math.cos(Math.PI * dd / R)));
-  }
-  return top;
-}
-
 function baseHeight(x: number, z: number): number {
   const d = Math.min(RUN + 600, Math.max(-600, -z));
   let h = centreHeight(d);
@@ -104,12 +87,12 @@ function baseHeight(x: number, z: number): number {
   h += (fbm(x / 800, z / 800) - 0.45) * (60 + 1500 * far) + far * 2200 * (0.4 + fbm(x / 2400 + 9, z / 2400));
   // A little texture in the channel itself.
   h += (fbm(x / 70, z / 70) - 0.45) * 5 * (1 - far);
-  // Hills everywhere (Michael, 2026-12-19): one-story (~8 units, 3 m), two-story (~15, 6 m) and three-story (~23, 9 m) rounded hills packed on a jittered
-  // grid, covering about two thirds of the ground, so there is only a little flat between them. Faded in after the summit push-off
-  // and flattened inside the wave/mogul sections.
-  const inRun = smooth(250, 700, d);
-  const secH = sectionAt(d);
-  h += inRun * (1 - (secH ? secH.fade : 0)) * hillField(x, z);
+  // Rolling hills down the line (Michael, 2026-12-18: "more hills"): long rollers (~330 m apart, swelling in size) that pop you on
+  // the bigger crests, and broad mounds across the channel. Short ripples were tried and dropped: they threw the rider into the air constantly.
+  const inRun = smooth(250, 700, d) * (1 - far);
+  const swell = 0.55 + 0.45 * Math.sin(d / 610 + 0.7);
+  h += inRun * 9 * swell * Math.sin(d / 52 + 0.4 * Math.sin(d / 97));
+  h += inRun * (fbm(x / 65 + 31, z / 65) - 0.45) * 6;  // broad mounds across the channel
   // Feature sections: a sand wave curling over one side (ride the face, get barrelled under its lip) and a mogul field in the middle.
   const sec = sectionAt(d);
   if (sec) {
