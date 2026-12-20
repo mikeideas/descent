@@ -8,7 +8,7 @@ import type { SkateInput } from './sim';
 
 const SIZE = 140, KNOB = 60, R = 46; // px: ring, knob, full deflection
 
-export function createSkateInput() {
+export function createSkateInput(labels: { push?: string; brake?: string; shoulder?: boolean } = {}) {
   const keys = new Set<string>();
   addEventListener('keydown', (e) => { keys.add(e.code); if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
   addEventListener('keyup', (e) => keys.delete(e.code));
@@ -72,10 +72,10 @@ export function createSkateInput() {
     btn('GRAB', `left:calc(14px + env(safe-area-inset-left));top:${top}`, 84, 52, () => { grabLHeld = true; }, () => { grabLHeld = false; });
     btn('GRAB', `right:calc(14px + env(safe-area-inset-right));top:${top}`, 84, 52, () => { grabRHeld = true; }, () => { grabRHeld = false; });
     // push and brake sit in the middle, low, between the thumbs: slide a thumb over without lifting the other off its stick
-    btn('PUSH', 'left:calc(50% - 96px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { pushHeld = true; }, () => { pushHeld = false; });
-    btn('BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
+    btn(labels.push ?? 'PUSH', 'left:calc(50% - 96px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { pushHeld = true; }, () => { pushHeld = false; });
+    btn(labels.brake ?? 'BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
     btn('VIEW', 'left:calc(50% - 128px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.view = true; }, () => {});
-    btn('◀▶', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.shoulder = 2; }, () => {});
+    if (labels.shoulder !== false) btn('◀▶', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.shoulder = 2; }, () => {});
   }
 
   // keys ramp to full over ~3 steps so a key press reads as a flick with a real speed

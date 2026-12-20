@@ -1,0 +1,49 @@
+// The endless wave: one wave-pool wave that peels forever along +x. Pure (no three.js).
+// World frame: x along the wave (the way it peels), y up, z toward the shore (the face looks toward +z).
+// The wave stands still in this frame and the water flows up its face; the breaking point (the curl) runs along x.
+// Cross-section: the face is the inside of a spiral. From the trough (angle -90 degrees, under the barrel's axis) the face
+// climbs backward to a vertical wall, carries on up and over the top and throws forward as the lip. How far round it goes
+// (the span) depends on how far ahead of the curl the column is: just ahead it is a full barrel whose lip lands in the
+// trough; further out it opens into a steep face, then a shoulder. Behind the curl the wave is broken: whitewater.
+
+export const TAU = Math.PI * 2;
+const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const lerp = (a: number, b: number, t: number) => a + (b - a) * clamp(t);
+
+/** Barrel radius (m) at a point along the wave: about 2.2 m (a lip about 4 m over the trough), swelling and easing in sections. */
+export const radiusAt = (x: number) => 2.2 * (1 + 0.14 * Math.sin(x / 110) + 0.06 * Math.sin(x / 37 + 1));
+/** How fast the curl runs along the wave (m/s) where it is now: 9.5 give or take, so some sections race and some slow down. */
+export const peelAt = (curlX: number) => 9.5 + 1.4 * Math.sin(curlX / 90);
+
+/** Angle (rad) the inside profile sweeps from the trough, by distance ahead of the curl (d, m). */
+export function spanAt(d: number): number {
+  if (d < 0) return Math.PI * 0.95;
+  if (d < 3) return lerp(1.9, 1.74, d / 3) * Math.PI;
+  if (d < 14) return 1.74 * Math.PI;
+  if (d < 42) return lerp(1.74, 1.06, (d - 14) / 28) * Math.PI;
+  return 1.06 * Math.PI;
+}
+/** 0..1 how much of a barrel the column is (1 = the lip is over you). */
+export const barrelK = (d: number) => clamp((spanAt(d) - 1.3 * Math.PI) / (0.4 * Math.PI));
+/** 0..1 the wave's push: strongest in the pocket by the curl, fading out on the shoulder. */
+export const pocketK = (d: number) => (d < 0 ? 1 : Math.exp(-d / 20));
+/** Arc length (m) from the trough to the top of the rideable face (the vertical wall). */
+export const sTop = (R: number) => R * Math.PI / 2;
+
+/** A point on the inside profile at angle a (rad, from -pi/2 at the trough going round to -pi/2 - span), radius R.
+ *  Up to the top of the wave the face is a circle; past the top the lip throws out, opening away from the axis like a
+ *  thrown sheet, so it lands out in the flats in front of the trough and leaves an open oval mouth under it. Returns [z, y]. */
+export function profilePoint(a: number, R: number, span: number): [number, number] {
+  const past = clamp((-1.5 * Math.PI - a) / (0.5 * Math.PI), 0, 1.2);
+  const r = R * (1 + 0.32 * past ** 1.3);
+  void span;
+  return [r * Math.cos(a), R + r * Math.sin(a)];
+}
+
+/** The rider's spot on the face at arc s (m): [z, y], the face normal [nz, ny] (toward the barrel's axis) and the uphill
+ *  tangent [tz, ty]. The lower face is a circle of radius R, so this is exact there. */
+export function facePoint(s: number, R: number) {
+  const a = -Math.PI / 2 - s / R;
+  const c = Math.cos(a), sn = Math.sin(a);
+  return { z: R * c, y: R + R * sn, nz: -c, ny: -sn, tz: sn, ty: -c, incline: s / R };
+}
