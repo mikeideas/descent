@@ -22,6 +22,7 @@ export const P = {
   BRAKE: 2.6,                // m/s^2, foot brake (heel dragging)
   SLIDE_MU: 0.55,            // powerslide: urethane sliding on concrete
   POP_V: 3.0,                // m/s, vertical take-off speed of a normal ollie (about 0.46 m, 0.61 s up)
+  POP_DELAY: 0.06,           // s, release to wheels off the ground (Skater XL)
   POP_HIGH: 0.8,             // m/s extra for a full high pop (about 0.72 m)
   LAND_OK: 0.45,             // rad, board-to-travel mismatch landed clean (forward or fakie)
   LAND_MAX: 1.45,            // rad, past this the landing is a bail (Skater XL corrects up to about 90 degrees)
@@ -52,6 +53,10 @@ export interface Skater {
   slideK: number;       // 0..1 into a powerslide
   manual: number;       // -1 nose manual, 0, +1 manual (eased)
   bailT: number;        // > 0: bailed, counting down
+  popDelay: number;     // > 0: the pop has fired, the legs are extending, the wheels leave the ground when it runs out
+  popV: number;         // take-off speed waiting for that moment
+  landVy: number;       // vertical speed at the last touchdown (m/s, negative)
+  landSketch: number;   // 0 clean .. 1 nearly a bail: how crooked the last landing was
   airT: number;
   goofy: boolean;
   tricks: TrickState;
@@ -63,7 +68,7 @@ export interface Skater {
 export function newSkater(goofy = false): Skater {
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, heading: 0, takeoff: 0, lean: 0, steer: 0, yawVel: 0, grounded: true, fakie: false,
-    pushT: 0, pushes: 0, braking: false, slideK: 0, manual: 0, bailT: 0, airT: 0, goofy, tricks: newTricks(), last: null, score: 0, combo: 0,
+    pushT: 0, pushes: 0, braking: false, slideK: 0, manual: 0, bailT: 0, popDelay: 0, popV: 0, landVy: 0, landSketch: 0, airT: 0, goofy, tricks: newTricks(), last: null, score: 0, combo: 0,
   };
 }
 
@@ -93,8 +98,13 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
   const ev = stepTricks(s.tricks, tin, s.grounded, dt);
   for (const e of ev) {
     if (e.kind === 'pop') {
-      s.grounded = false; s.vy = P.POP_V + P.POP_HIGH * e.power; s.takeoff = s.heading; s.airT = 0; s.pushT = 0;
+      // Skater XL applies the pop 0.06 s after the release: the legs extend first, then the board leaves the ground
+      s.popDelay = P.POP_DELAY; s.popV = P.POP_V + P.POP_HIGH * e.power; s.pushT = 0;
     }
+  }
+  if (s.popDelay > 0) {
+    s.popDelay -= dt;
+    if (s.popDelay <= 0) { s.popDelay = 0; s.grounded = false; s.vy = s.popV; s.takeoff = s.heading; s.airT = 0; }
   }
   const phase = s.tricks.phase;
 
@@ -107,7 +117,10 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
     const sliding = s.tricks.slide && Math.abs(v) > 1.2 && phase === 'ride';
     s.slideK += ((sliding ? 1 : 0) - s.slideK) * Math.min(1, 9 * dt);
     // lean toward the turn (truck geometry turns the board); the deck roll is lean (+ = toward the right of travel)
-    const want = phase === 'ride' && !sliding ? s.steer * P.LEAN_MAX : 0;
+    // deck roll follows the actual turn (lean into the lateral acceleration, tan = v * yaw rate / g), plus a touch of the input
+    // so the board answers the instant you ask; nothing while sliding
+    const latLean = Math.atan(Math.abs(v) * -s.yawVel / G);
+    const want = sliding ? 0 : Math.max(-P.LEAN_MAX, Math.min(P.LEAN_MAX, latLean * 0.9 + s.steer * P.LEAN_MAX * 0.3));
     s.lean += (want - s.lean) * (1 - Math.exp(-dt / P.LEAN_TAU));
     const speed = Math.abs(v);
     // turn: the yaw rate eases toward 3 rad/s x input (Skater XL), so turns are tight when slow and wide when fast;
@@ -130,7 +143,8 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
     if (s.pushT > 0) s.pushT -= dt;
     if (inp.push && s.pushT <= 0 && phase === 'ride' && !sliding && !s.manual) { s.pushT = P.PUSH_T; s.pushes++; }
     if (s.pushT > P.PUSH_T * 0.35 && s.pushT < P.PUSH_T * 0.75) {  // the foot is on the ground kicking for 40% of the stroke
-      const gain = P.PUSH_DV / (P.PUSH_T * 0.4) * Math.max(0, 1 - Math.abs(v) / P.PUSH_MAX);
+      const first = Math.abs(v) < 0.6 ? 1.35 : 1;   // the first push from a standstill is the big one (1.5 m/s measured)
+      const gain = first * P.PUSH_DV / (P.PUSH_T * 0.4) * Math.max(0, 1 - Math.abs(v) / P.PUSH_MAX);
       v += travel * gain * dt;
     }
     const [nx2, nz2] = noseDir(s.heading);
@@ -150,6 +164,7 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
   s.x += s.vx * dt; s.z += s.vz * dt; s.y += s.vy * dt;
 
   if (!s.grounded && s.y <= 0 && s.vy < 0) {
+    s.landVy = s.vy; s.landSketch = 0;
     s.y = 0; s.vy = 0; s.grounded = true;
     // the trick system judges the landing this same step
     const lev = stepTricks(s.tricks, tin, true, 1e-4);
@@ -164,12 +179,15 @@ export function stepSkater(s: Skater, inp: SkateInput, dt: number): TrickEvent[]
       if (v > 0.8 && mis > P.LAND_MAX) { bail(s); ev.push({ kind: 'bail', why: 'sideways' }); }
       else {
         const keep = mis < P.LAND_OK ? 0.97 : Math.cos(mis);
+        s.landSketch = Math.max(0, Math.min(1, (mis - P.LAND_OK * 0.5) / (P.LAND_MAX - P.LAND_OK * 0.5)));
         s.fakie = offBack < offFwd;
         // the wheels set the board rolling along itself
         const [nx, nz] = noseDir(s.heading), dir = s.fakie ? -1 : 1;
         s.vx = nx * dir * v * keep; s.vz = nz * dir * v * keep;
         for (const e of lev) if (e.kind === 'land') {
-          s.combo++; s.score += e.points; s.last = { name: e.name, points: e.points, t: 0 };
+          // a crooked landing still counts, for less; a clean one keeps the combo growing
+          const sketchy = s.landSketch > 0.35, pts = Math.round(e.points * (sketchy ? 0.5 : 1) * (1 + 0.1 * Math.min(10, s.combo)));
+          s.combo = sketchy ? 0 : s.combo + 1; s.score += pts; s.last = { name: (sketchy ? 'Sketchy ' : '') + e.name, points: pts, t: 0 };
         }
       }
     }

@@ -86,7 +86,7 @@ export function detectFlick(now: Stick, last: Stick, dt: number): { dir: number;
 }
 
 /** Flip speed from flick speed (stick units/s): a lazy flick floats a slow flip, a sharp one snaps it. */
-export const flipRateOf = (speed: number) => Math.max(2.4, Math.min(4.6, 2.4 + 0.04 * (speed - 8)));
+export const flipRateOf = (speed: number) => Math.max(2.4, Math.min(3.6, 2.4 + 0.03 * (speed - 8)));   // real kickflip: 3-4 rev/s
 
 /** Name of a trick: flip turns (+kickflip / -heelflip), shuv half turns (+backside / -frontside), body spin (radians, + frontside). */
 export function trickName(flip: number, shuv: number, spin: number, nollie: boolean, grab: string): string {

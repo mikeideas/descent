@@ -1,4 +1,35 @@
-# Descent v0.15: the skate rebuild
+# Descent skate build
+
+## v0.16.0 (2026-12-19): body motion, loose clothes, mechanics pass
+Michael: "Mechanics seem fine but refine them extensively and adjust the mocap of the body and flowy clothing in up and down jumping."
+
+**Body motion** (`src/skate/motion.ts`, tested in `motion.test.ts`): the hips are a spring-damper (stiffness 260, damping ratio 0.55), so moves carry weight. A trick plays in six beats:
+- **Wind-up:** hips sink 0.20-0.33 m, the back rounds, arms draw back, eyes go to the board.
+- **Pop:** legs extend sharply and the arms swing up and forward, about to shoulder height.
+- **Tuck:** 0.08 s later the knees come up 0.16-0.26 m (the board rises with the feet) and the arms go out for balance.
+- **Spot:** in the last 0.18 s before touchdown the legs reach for the ground.
+- **Absorb:** the knees take the impact, sinking deeper the harder the landing.
+- **Recover:** back to the riding stance in about 0.4 s.
+
+The arms also sway against carves, the shoulders lead spins, and the board wobbles after a sketchy landing.
+
+**Clothes** (`src/skate/cloth.ts`): a loose tee (chest to below the hips, 18 x 8 particles) and two baggy trouser legs (mid-thigh to ankle, 12 x 9, tied loosely at the cuff). They use Verlet cloth in world space with still-air drag and capsule colliders on the torso and legs. Hems lag on the pop, flare on the drop and stream back with speed. `#noclothes` turns them off.
+
+**Mechanics:**
+- The pop now leaves the ground 0.06 s after the release (Skater XL), with the tail snap shown.
+- Deck roll follows the real lateral acceleration (tan = v x yaw rate / g).
+- The first push from a standstill is stronger (1.35x).
+- When slow, pivots lift the nose.
+- Crooked landings count as "Sketchy" for half points and break the combo.
+- Clean landings build a combo bonus (+10% per trick, up to +100%).
+- Flips are capped at the real 2.4-3.6 rev/s.
+- Feet ease between spots (catch about 50 ms).
+- On a bail the board shoots off and the rider stands on the ground.
+- Hard landings dip the camera.
+
+**Sound** (`src/skate/sound.ts`, synthesised): wheel roll rising with speed, slide and brake scrape, pop crack, landing slap.
+
+# v0.15: the skate rebuild
 
 v0.15.0 (2026-12-19) replaces the game with a skate-only build written from scratch in `src/skate/`. It has flat, empty concrete, a plain rider (no ghillie suit, wingsuit or mountain), a real-size street board, and controls modelled on how Skater XL plays: one stick per foot. The look, name, levels and art are our own; only the control ideas follow the genre. The old game is still served at `/legacy.html` (source `src/main.ts`, untouched).
 

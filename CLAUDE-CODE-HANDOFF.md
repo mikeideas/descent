@@ -18,6 +18,7 @@ Next tasks, in order:
 Rules: no snow biomes; silent game; steering already halved; test with npx tsc --noEmit and npx vitest run before every push.
 ```
 
+- **v0.16.0 (2026-12-19):** body motion beats (wind-up, pop, tuck, spot, absorb; src/skate/motion.ts), loose tee and baggy trousers as Verlet cloth (src/skate/cloth.ts), pop delay, lateral-accel lean, sketchy landings and combos, bail board, synthesised sound. docs/SKATE-PHYSICS.md.
 - **v0.15.0 (2026-12-19):** rebuilt as a skate-only game in `src/skate/` after a 130-source study (docs/SKATE-PHYSICS.md). Flat empty concrete, plain rider (no suit), real-size board, Skater XL turn model (3 rad/s yaw, any speed), PUSH/BRAKE buttons. The old game is at /legacy.html.
 ## State (v0.14.0, 2026-12-19)
 - v0.14.0 (Michael: the controls don't work; turn with both sticks instead of the central arrows; try flat ground, downhill is too intense): both sticks the same way sideways turn and spin again (tricks.ts bothSticks; the triggers and tilt still work; the turn pads were removed). Flat ground is the default world: terrain.ts FLAT gives a level plain at FLAT_H 300 with the kickers and rails and ranges beyond 320 off the line; there are no hills or sections. PUSH replaces BOOST on flat ground (main.ts pushT: 26 u/s² for 0.45 s, up to 30 u/s). MENU > Where switches to the mountain (it reloads the page); settings.world defaults to 'flat'.

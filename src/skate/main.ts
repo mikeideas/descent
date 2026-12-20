@@ -8,6 +8,8 @@ import { makeSkateBoard, DECK } from './board';
 import { createRider, type Pose } from './rider';
 import { createSkateInput } from './input';
 import { newSkater, stepSkater, speedOf, alongSpeed, P, type SkateInput } from './sim';
+import { newMotion, stepMotion, type MotionEvent } from './motion';
+import { createSound } from './sound';
 
 const renderer = new THREE.WebGPURenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -79,45 +81,71 @@ let padStart = false;
 
 // ---- test hooks: window.__skate (state, and an input override for scripted checks) ----
 let override: SkateInput | null = null;
-(window as unknown as { __skate: unknown }).__skate = { s, P, set: (i: SkateInput | null) => { override = i; } };
+let paused = false;
+(window as unknown as { __skate: unknown }).__skate = { s, P, get m() { return motion; }, set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
 
-// ---- pose state (eased) ----
-let crouch = 0, lift = 0, airK = 0, impact = 0, wasGround = true, rolled = 0;
-const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, crouch: 0, lean: 0, air: 0, push: 0, pushPhase: 0 };
+// ---- body motion and pose ----
+const motion = newMotion();
+const sound = createSound();
+const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
+let rolled = 0;
+const bailBoard = { x: 0, z: 0, vx: 0, vz: 0, yaw: 0, spin: 0, roll: 0, on: false };
 const camPos = new THREE.Vector3(0, 1.4, 3), camLook = new THREE.Vector3(), camYaw = { v: 0 };
 
 function step(dt: number) {
   const gp = navigator.getGamepads?.().find((g) => g), st = !!gp?.buttons[9]?.pressed; if (st && !padStart) setMenu(!menuOpen); padStart = st;
-  if (menuOpen) return;
+  if (menuOpen || paused) return;
   const inp = override ?? input.read();
+  const wasGround = s.grounded, wasBail = s.bailT > 0;
   const ev = stepSkater(s, inp, dt);
-  for (const e of ev) if (e.kind === 'land' || e.kind === 'bail') impact = e.kind === 'land' ? 1 : 0.4;
+  const mev: MotionEvent[] = [];
+  for (const e of ev) {
+    if (e.kind === 'pop') { mev.push({ kind: 'pop', power: e.power }); sound.pop(e.power); }
+    if (e.kind === 'land') { mev.push({ kind: 'land', vy: s.landVy, sketch: s.landSketch }); sound.land(Math.abs(s.landVy)); }
+    if (e.kind === 'bail') { mev.push({ kind: 'bail' }); sound.land(4); }
+  }
+  if (!wasGround && s.grounded && !ev.some((e) => e.kind === 'land' || e.kind === 'bail')) mev.push({ kind: 'land', vy: s.landVy, sketch: 0 });
+  stepMotion(motion, s, mev, dt);
+  // the board shoots off on a bail and tumbles to a stop
+  if (s.bailT > 0 && !wasBail) {
+    const [nx, nz] = [-Math.sin(s.heading), -Math.cos(s.heading)], v = speedOf(s) + 1.5;
+    Object.assign(bailBoard, { x: 0, z: 0, vx: nx * v * (s.fakie ? -1 : 1), vz: nz * v * (s.fakie ? -1 : 1), yaw: 0, spin: (Math.random() - 0.5) * 8, roll: 0, on: true });
+  }
+  if (bailBoard.on) {
+    bailBoard.x += bailBoard.vx * dt; bailBoard.z += bailBoard.vz * dt; bailBoard.vx *= 1 - 1.6 * dt; bailBoard.vz *= 1 - 1.6 * dt;
+    bailBoard.yaw += bailBoard.spin * dt; bailBoard.spin *= 1 - 2 * dt;
+    if (s.bailT <= 0) bailBoard.on = false;
+  }
   // board wheels roll
   if (s.grounded) { const v = alongSpeed(s); rolled += v * dt; board.roll(v * dt); }
-  // ---- feet and body from the trick state ----
-  const t = s.tricks, sg = s.goofy ? -1 : 1, nose = t.last.nose, tail = t.last.tail;
-  const air = !s.grounded, free = air && !t.caught;
-  // front foot just behind the front bolts, back foot over the back bolts; on the tail when setting up an ollie
+  sound.roll(s.grounded && s.bailT <= 0 ? speedOf(s) : 0, s.slideK, s.braking);
+  // ---- feet from the trick state ----
+  const t = s.tricks, nose = t.last.nose, tail = t.last.tail;
+  const air = !s.grounded || s.popDelay > 0, free = !s.grounded && !t.caught;
   const setupTail = t.phase === 'setup' && t.popStick === 'tail', setupNose = t.phase === 'setup' && t.popStick === 'nose';
   const fz = setupNose ? -0.3 : -0.15, bz = setupTail ? 0.3 : 0.18;
   pose.goofy = s.goofy;
+  const prevF = pose.front.clone(), prevB = pose.back.clone();
   pose.front.set(nose.x * 0.035, 0, fz + Math.min(0, nose.y) * 0.03);
   pose.back.set(tail.x * 0.035, 0, bz + Math.max(0, tail.y) * 0.02);
-  if (free) {   // feet off the deck: the flick foot kicks off its edge, the pop foot lifts
-    pose.front.set(nose.x * 0.2 * sg * sg, 0.12, -0.2); pose.back.set(tail.x * 0.12, 0.14, 0.2);
+  if (air && !free && !s.grounded && motion.popT < 0.25) {
+    // ollie: the front foot drags up the grip toward the nose to level the board, the back foot rises off the tail
+    const k = Math.sin(Math.PI * Math.min(1, motion.popT / 0.25));
+    pose.front.z += (t.nollie ? 0.12 : -0.1) * k; pose.back.y += 0.0;
+  }
+  if (free) {   // flipping: the flick foot kicks off its edge then tucks up, the pop foot lifts away; both hover over the board
+    const k = Math.min(1, s.airT / 0.12), out = Math.max(0, 1 - Math.max(0, s.airT - 0.12) / 0.2);
+    const flickSide = Math.sign(t.flipTarget) * -1;   // kickflip (+) kicks off the heel side (-x)
+    pose.front.set(flickSide * 0.22 * k * out, 0.1 + 0.05 * k, -0.2);
+    pose.back.set(tail.x * 0.08, 0.13, 0.22);
   }
   pose.frontFree = pose.backFree = free;
-  const wantCrouch = s.bailT > 0 ? 0.35 : t.phase === 'setup' ? 0.2 + 0.12 * t.strength : air ? 0.22 : s.manual ? 0.06 : 0.04 + Math.abs(s.lean) * 0.3;
-  impact *= Math.max(0, 1 - 7 * dt);
-  crouch += (wantCrouch + impact * 0.12 - crouch) * Math.min(1, 12 * dt);
-  // knees up in the air: the board comes up under the feet (lift) as the hips drop relative to it
-  const wantLift = air ? Math.min(0.24, 0.12 + s.y * 0.25) : 0;
-  lift += (wantLift - lift) * Math.min(1, (air ? 14 : 20) * dt);
-  airK += ((air ? 1 : 0) - airK) * Math.min(1, 6 * dt);
-  pose.crouch = crouch - lift * 0.9; pose.air = airK;
+  if (s.bailT > 0) { pose.front.set(0.05, -0.1, -0.22); pose.back.set(-0.05, -0.1, 0.24); pose.frontFree = pose.backFree = true; }   // off the board, feet on the ground
+  // feet move like feet: quick but not instant (a catch is a stamp of about 50 ms, a slide along the grip about 80 ms)
+  const fk = Math.min(1, (free ? 30 : 20) * dt);
+  pose.front.copy(prevF.lerp(pose.front, fk)); pose.back.copy(prevB.lerp(pose.back, fk));
   pose.push = s.pushT > 0 ? Math.min(1, Math.sin(Math.PI * (1 - s.pushT / P.PUSH_T)) * 1.6) : 0;
   pose.pushPhase = s.pushT > 0 ? 1 - s.pushT / P.PUSH_T : 0;
-  wasGround = s.grounded;
 }
 
 function render() {
@@ -130,12 +158,20 @@ function render() {
   let pitch = 0;
   if (!s.grounded && s.airT < 0.3) pitch = 0.55 * Math.sin(Math.PI * Math.min(1, s.airT / 0.3)) * (t.nollie ? -1 : 1);
   if (t.phase === 'setup') pitch = 0.06 * (t.popStick === 'tail' ? 1 : -1);
+  if (s.popDelay > 0) pitch = 0.5 * (1 - s.popDelay / P.POP_DELAY) * (t.nollie ? -1 : 1);   // the tail snaps down: nose comes up
   pitch += s.manual * 0.2 + t.tweak.pitch * 0.6;
-  pivot.position.y = DECK.TOP + lift;
-  pivot.rotation.set(pitch, sg * (t.shuv * Math.PI + t.tweak.shifty * 0.8), -s.lean * travel + sg * (t.flip * Math.PI * 2 + t.tweak.roll));
+  if (s.grounded && speedOf(s) < 1.2) pitch += Math.min(0.17, Math.abs(s.yawVel) * 0.06) * travel;   // kickturn: weight back, nose up
+  pivot.position.set(0, DECK.TOP + motion.tuck + (s.popDelay > 0 ? 0.02 : 0), 0);
+  pivot.rotation.set(pitch, sg * (t.shuv * Math.PI + t.tweak.shifty * 0.8), -s.lean * travel + motion.wobble + sg * (t.flip * Math.PI * 2 + t.tweak.roll));
+  if (bailBoard.on) {   // bailed: the board rolls away on its own
+    const c = Math.cos(-s.heading), sn = Math.sin(-s.heading);
+    pivot.position.set(bailBoard.x * c - bailBoard.z * sn, DECK.TOP, bailBoard.x * sn + bailBoard.z * c);
+    pivot.rotation.set(0, bailBoard.yaw, 0);
+  }
   pose.lean = pivot.rotation.z * (s.grounded ? 1 : 0);
   rig.updateMatrixWorld(true);
   rider.update(pose);
+  rider.clothStep(frameDt());
   world.follow(s.x, s.z);
   // ---- camera: behind and above, looking along the way you are rolling ----
   const v = speedOf(s);
@@ -147,9 +183,12 @@ function render() {
   const bx = Math.sin(camYaw.v), bz = Math.cos(camYaw.v);   // behind = opposite of travel
   const want = new THREE.Vector3(s.x + bx * dist, Math.max(0.35, s.y * 0.42 + hgt), s.z + bz * dist);
   camPos.lerp(want, 0.18);
-  camLook.lerp(new THREE.Vector3(s.x - bx * 0.9, s.y * 0.7 + 0.55, s.z - bz * 0.9), 0.25);
+  camLook.lerp(new THREE.Vector3(s.x - bx * 0.9, s.y * 0.7 + 0.55 - motion.impact * 0.06, s.z - bz * 0.9), 0.25);   // a small dip with a hard landing
   camera.position.copy(camPos); camera.lookAt(camLook);
-  if (/side/.test(location.hash)) {   // test hook: a side-on close-up of the rider (toe side)
+  if (/nose/.test(location.hash)) {   // test hook: profile from in front of the nose (shows the back bend and knee drive)
+    const [nx, nz] = [-Math.sin(s.heading), -Math.cos(s.heading)];
+    camera.position.set(s.x + nx * 2.4 - nz * 0.6 * sg, s.y + 0.95, s.z + nz * 2.4 + nx * 0.6 * sg); camera.lookAt(s.x, s.y + 0.75, s.z);
+  } else if (/side/.test(location.hash)) {   // test hook: a side-on close-up of the rider (toe side)
     const [nx, nz] = [-Math.sin(s.heading), -Math.cos(s.heading)], sx = -nz * sg, sz = nx * sg;
     camera.position.set(s.x + sx * 2.6, s.y + 1.0, s.z + sz * 2.6); camera.lookAt(s.x, s.y + 0.8, s.z);
   }
@@ -161,5 +200,7 @@ function render() {
   renderer.render(scene, camera);
 }
 
+let lastFrame = performance.now();
+function frameDt() { const n = performance.now(), d = (n - lastFrame) / 1000; lastFrame = n; return Math.max(1 / 240, Math.min(1 / 30, d)); }
 const tick = createLoop(step, render);
 renderer.setAnimationLoop(tick);

@@ -1,12 +1,16 @@
 // The skater: the rigged CC0 mannequin (Quaternius) in plain clothes (tee, dark trousers, white shoes), no suit, posed procedurally
 // every frame on top of its bind pose: side-on stance, knees bent over the toes, two-bone IK puts each foot on its spot on the deck,
 // the back bends with the crouch, chest and head turn to look down the line, arms hang loose and go out for balance in the air.
+// The body's movement through a trick (wind-up, pop, tuck, spot, absorb) comes from ./motion.ts. Over the body: a loose tee and
+// baggy trousers simulated as cloth (./cloth.ts), so they lag, flare and flap through every pop, drop and turn.
 // Units are metres. The rider's frame is the board's flat frame (heading + body spin, no flip), at ground height.
 import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import riderUrl from '../assets/rider.glb?url';
 import { DECK } from './board';
+import { Tube, ring, type Capsule } from './cloth';
+import type { Motion } from './motion';
 
 export const RIDER_H = 1.78;
 
@@ -16,9 +20,8 @@ export interface Pose {
   front: THREE.Vector3; back: THREE.Vector3;
   /** Feet off the deck (flipping): they hover over where the board was, not on the spinning deck. */
   frontFree: boolean; backFree: boolean;
-  crouch: number;    // hips drop, metres (0 = riding height)
   lean: number;      // board roll: its rotation about the board's long axis (radians, rotation.z); the body leans with it
-  air: number;       // 0..1 arms out
+  m: Motion;         // body motion (crouch, spine, arms, head, twist)
   push: number;      // 0..1 pushing: the back foot steps down beside the board
   pushPhase: number; // 0..1 through a push stroke
 }
@@ -34,8 +37,35 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
   const legs: { L: Chain; R: Chain } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
   const arms: { L: Chain; R: Chain } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
   const toes: { L: THREE.Object3D | null; R: THREE.Object3D | null } = { L: null, R: null };
-  let spine1: THREE.Object3D | null = null, spine3: THREE.Object3D | null = null, neck: THREE.Object3D | null = null, head: THREE.Object3D | null = null;
+  let hips: THREE.Object3D | null = null, spine2: THREE.Object3D | null = null, spine1: THREE.Object3D | null = null, spine3: THREE.Object3D | null = null, neck: THREE.Object3D | null = null, head: THREE.Object3D | null = null;
   let hipH = 0.95;
+  const clothes: Tube[] = [];
+  const fingers: THREE.Object3D[] = [];
+  const teeCol = () => new THREE.Color(0xe9e4da), pantsCol = () => new THREE.Color(0x2c3340);
+  /** The loose tee (chest to below the hips) and two baggy trouser legs (mid thigh to the ankle, tied loosely at the cuff). */
+  function buildClothes(tee: THREE.Color, pants: THREE.Color) {
+    model.updateMatrixWorld(true);
+    const mq = model.getWorldQuaternion(new THREE.Quaternion());
+    const ax = new THREE.Vector3(1, 0, 0).applyQuaternion(mq), az = new THREE.Vector3(0, 0, 1).applyQuaternion(mq), up = new THREE.Vector3(0, 1, 0).applyQuaternion(mq);
+    const wp = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+    const cloth = (c: THREE.Color) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.92, side: THREE.DoubleSide });
+    const chest = wp(spine3!), pelvis = wp(hips ?? spine1!);
+    const thighCaps: Capsule[] = [legs.L, legs.R].map((l) => ({ a: l.a!, b: l.b!, r: 0.085 }));
+    const torso: Capsule = { a: hips ?? spine1!, b: spine3!, r: 0.14 };
+    const belly: Capsule = { a: spine1!, b: spine2 ?? spine3!, r: 0.15 };
+    const teeTop = ring(18, chest.clone().addScaledVector(up, -0.02), ax, 0.175, az, 0.125);
+    const teeHem = ring(18, pelvis.clone().addScaledVector(up, -0.13), ax, 0.215, az, 0.165);
+    const t = new Tube({ cols: 18, rows: 8, top: spine3!, topRing: teeTop, bottomRing: teeHem, colliders: [torso, belly, ...thighCaps], drag: 1.3, turb: 0.5 }, cloth(tee));
+    clothes.push(t); parent.parent!.add(t.mesh);
+    for (const l of [legs.L, legs.R]) {
+      const hipP = wp(l.a!), kneeP = wp(l.b!), ankleP = wp(l.c!);
+      const top = ring(12, hipP.clone().lerp(kneeP, 0.3), ax, 0.088, az, 0.088);
+      const hem = ring(12, ankleP.clone().addScaledVector(up, 0.04), ax, 0.075, az, 0.075);
+      const leg = new Tube({ cols: 12, rows: 9, top: l.a!, topRing: top, bottomRing: hem, cuff: l.b!, cuffStiff: 0.45, cuffSlack: 0.025,
+        colliders: [{ a: l.a!, b: l.b!, r: 0.072 }, { a: l.b!, b: l.c!, r: 0.056 }], drag: 1.5, turb: 0.35 }, cloth(pants));
+      clothes.push(leg); parent.parent!.add(leg.mesh);
+    }
+  }
 
   const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
   loader.loadAsync(riderUrl).then((gltf) => {
@@ -66,17 +96,20 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     }
     scn.traverse((o) => {
       const n = o.name; rest.set(o, o.quaternion.clone());
+      if (/DEF-(f_|thumb|palm)/i.test(n) && !/palm/i.test(n)) fingers.push(o);
       if (/thigh\.?L$/i.test(n)) legs.L.a = o; else if (/shin\.?L$/i.test(n)) legs.L.b = o; else if (/foot\.?L$/i.test(n)) legs.L.c = o;
       else if (/thigh\.?R$/i.test(n)) legs.R.a = o; else if (/shin\.?R$/i.test(n)) legs.R.b = o; else if (/foot\.?R$/i.test(n)) legs.R.c = o;
       else if (/upper_?arm\.?L$/i.test(n)) arms.L.a = o; else if (/forearm\.?L$/i.test(n)) arms.L.b = o; else if (/hand\.?L$/i.test(n)) arms.L.c = o;
       else if (/upper_?arm\.?R$/i.test(n)) arms.R.a = o; else if (/forearm\.?R$/i.test(n)) arms.R.b = o; else if (/hand\.?R$/i.test(n)) arms.R.c = o;
       else if (/toe\.?L$/i.test(n)) toes.L = o; else if (/toe\.?R$/i.test(n)) toes.R = o;
+      else if (/-spine$/i.test(n) && !hips) hips = o; else if (/spine\.?002$/.test(n)) spine2 = o;
       else if (/spine\.?001$/.test(n)) spine1 = o; else if (/spine\.?003$/.test(n)) spine3 = o;
       else if (/neck/i.test(n) && !neck) neck = o; else if (/-head$/i.test(n)) head = o;
     });
     if (legs.L.a) { const p = new THREE.Vector3(); legs.L.a.getWorldPosition(p); hipH = p.y - model.getWorldPosition(new THREE.Vector3()).y; }
     if (/debug/.test(location.hash)) console.log('bones', [spine1, spine3, neck, head, toes.L, legs.L.a, arms.L.a].map((o) => (o as THREE.Object3D | null)?.name).join(' | '));
     ready = !!(legs.L.a && legs.L.b && legs.L.c && legs.R.a && legs.R.b && legs.R.c);
+    if (ready && spine3 && spine1 && !/noclothes/.test(location.hash)) buildClothes(teeCol(), pantsCol());
   }).catch((e) => console.error('rider failed to load', e));
 
   // scratch
@@ -132,31 +165,39 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     update(p: Pose) {
       if (!ready) return;
       for (const [o, q] of rest) o.quaternion.copy(q);
+      for (const f of fingers) f.rotateX(/thumb/i.test(f.name) ? 0.15 : 0.3);   // relaxed, half-closed hands
       const sg = p.goofy ? -1 : 1;
       // side-on: regular faces +x (toe edge on the rider's right of the nose), goofy faces -x; opened 10 degrees toward the nose
+      const m = p.m;
       const yaw = sg * (Math.PI / 2) + sg * 0.17;
       body.quaternion.setFromAxisAngle(Z, p.lean * 0.8).multiply(q1.setFromAxisAngle(Y, yaw));   // lean with the board's roll
-      body.position.set(0, DECK.TOP - 0.17 - p.crouch, 0);   // knees always bent (hips 17 cm under straight-legged)
+      body.position.set(0, DECK.TOP - 0.17 - m.crouch + m.tuck * 0.15, 0);   // knees always bent; hips come up a little with the tuck
       root.updateMatrixWorld(true);
       root.getWorldQuaternion(q1);
       vU.set(0, 1, 0).applyQuaternion(q1);
       vN.set(0, 0, -1).applyQuaternion(q1);                     // toward the nose
       vF.set(sg, 0, 0).applyQuaternion(q1);                     // the rider's facing (toe edge)
       vL.crossVectors(vU, vF).normalize();
-      const cr = Math.min(1, p.crouch / 0.3);
-      // bend the back forward over the toes, more as the rider crouches (axis = the rider's left-right axis = along the board)
-      const bendAxis = tmp.copy(vN).multiplyScalar(sg);         // rotating about the nose direction tips the chest toward the toes
-      turnWorld(spine1, bendAxis.clone(), 0.12 + 0.3 * cr);
-      turnWorld(spine3, vU, sg * 0.35);                         // chest opens toward the nose
-      turnWorld(neck, vU, sg * 0.7);                           // look down the line over the front shoulder
-      turnWorld(head, bendAxis.clone(), -0.12 * cr);
-      // arms
+      // back: bend forward over the toes (axis along the board), split over the lower and upper spine
+      const bendAxis = tmp.copy(vN).multiplyScalar(sg).clone();
+      turnWorld(spine1, bendAxis, m.spine * 0.6);
+      turnWorld(spine3, bendAxis, m.spine * 0.4);
+      turnWorld(spine3, vU, sg * 0.35 + m.twist * sg);          // chest opens toward the nose; leads a spin
+      turnWorld(neck, vU, sg * 0.7 - m.twist * sg * 0.5);       // look down the line over the front shoulder
+      turnWorld(head, bendAxis, m.head - m.spine * 0.75);       // eyes stay near level as the back bends
+      // arms: a blend of hanging, swung up (pop), out (balance) and drawn back (wind-up), seesawed by the sway
       for (const side of [1, -1]) {
         const arm = side > 0 ? arms.L : arms.R;
-        const out = tmp.copy(vN).multiplyScalar(side * sg);     // left arm reaches toward the nose for regular
-        const ua = new THREE.Vector3().copy(vU).multiplyScalar(-(1 - 0.6 * p.air)).addScaledVector(out, 0.28 + 0.8 * p.air).addScaledVector(vF, 0.12).normalize();
+        const out = new THREE.Vector3().copy(vN).multiplyScalar(side * sg);   // the arm's own side, along the board
+        const ua = new THREE.Vector3()
+          .addScaledVector(vU, -1).addScaledVector(out, 0.28).addScaledVector(vF, 0.12)                       // hang
+          .addScaledVector(vU, m.armUp * 0.95).addScaledVector(vF, m.armUp * 0.55).addScaledVector(out, m.armUp * 0.9)   // swing up
+          .addScaledVector(out, m.armOut * 1.1).addScaledVector(vU, m.armOut * 0.15).addScaledVector(vF, m.armOut * 0.15)                          // out
+          .addScaledVector(vF, -m.armBack * 0.9).addScaledVector(out, m.armBack * 0.2);                       // back
+        ua.applyAxisAngle(vF, m.sway * side * sg * 0.6).normalize();
         aimBone(arm.a, arm.b, ua);
-        const fa = new THREE.Vector3().copy(vU).multiplyScalar(-(0.85 - 0.5 * p.air)).addScaledVector(vF, 0.35).addScaledVector(out, 0.2 + 0.4 * p.air).normalize();
+        const bend = 0.3 + 0.2 * m.armUp + 0.15 * m.armBack - 0.05 * m.armOut;   // elbow: straighter when the arms are out
+        const fa = ua.clone().lerp(new THREE.Vector3().copy(vF).addScaledVector(vU, 0.3).normalize(), Math.min(0.8, bend)).normalize();
         aimBone(arm.b, arm.c, fa);
       }
       // feet: board space -> world (the board's own frame unless the foot is off the deck)
@@ -184,5 +225,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       aimFoot(front, frontToe, fDir, vU);
       aimFoot(back, backToe, new THREE.Vector3().copy(vF).applyAxisAngle(vU, -sg * 0.08), vU);
     },
+    /** Step the clothes (after update has posed the bones). */
+    clothStep(dt: number) { for (const c of clothes) c.step(Math.min(dt, 1 / 30)); },
   };
 }
