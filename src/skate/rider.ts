@@ -39,7 +39,7 @@ export interface Pose {
 type Chain = { a: THREE.Object3D | null; b: THREE.Object3D | null; c: THREE.Object3D | null };
 
 /** outfit 'skate': tee, dark trousers, white shoes (the skate game). 'skim': t-shirt, board shorts, bare feet, long blond hair. */
-export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, opts: { outfit?: 'skate' | 'skim' } = {}) {
+export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, opts: { outfit?: 'skate' | 'skim'; lite?: boolean; tee?: number } = {}) {
   const skim = opts.outfit === 'skim';
   let hairSim: Hair | null = null;
   const headVerts: { m: THREE.SkinnedMesh; scalp: number[]; face: number[] }[] = [];
@@ -87,7 +87,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, o
   let hipH = 0.95;
   const clothes: Tube[] = [];
   const fingers: THREE.Object3D[] = [];
-  const teeCol = () => new THREE.Color(skim ? 0xdedbd2 : 0xe9e4da), pantsCol = () => new THREE.Color(skim ? 0x22405a : 0x2c3340);
+  const teeCol = () => new THREE.Color(opts.tee ?? (skim ? 0xdedbd2 : 0xe9e4da)), pantsCol = () => new THREE.Color(skim ? 0x22405a : 0x2c3340);
   /** The loose tee (chest to below the hips) and two baggy trouser legs (mid thigh to the ankle, tied loosely at the cuff). */
   function buildClothes(tee: THREE.Color, pants: THREE.Color) {
     model.updateMatrixWorld(true);
@@ -182,8 +182,8 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, o
     for (const a of gltf.animations) if (a.name !== 'Roll') { const ac = mixer.clipAction(a); ac.setLoop(THREE.LoopOnce, 1); ac.clampWhenFinished = true; clips.set(a.name, ac); }
     if (/debug/.test(location.hash)) console.log('bones', [spine1, spine3, neck, head, toes.L, legs.L.a, arms.L.a].map((o) => (o as THREE.Object3D | null)?.name).join(' | '));
     ready = !!(legs.L.a && legs.L.b && legs.L.c && legs.R.a && legs.R.b && legs.R.c);
-    if (ready && spine3 && spine1 && !/noclothes/.test(location.hash)) buildClothes(teeCol(), pantsCol());
-    if (ready && skim && head) {
+    if (ready && !opts.lite && spine3 && spine1 && !/noclothes/.test(location.hash)) buildClothes(teeCol(), pantsCol());
+    if (ready && skim && head && !opts.lite) {
       // remember which vertices are the scalp and which the face (bind pose, relative heights), to place the hair on the
       // first posed frame (see initHair)
       for (const m of meshes) {

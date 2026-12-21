@@ -6,6 +6,8 @@
   "main": "worker/index.js",
   "workers_dev": true,
   "routes": [{ "pattern": "descent.michaelluisdiaz.com", "custom_domain": true }],
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",

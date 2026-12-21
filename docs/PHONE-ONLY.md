@@ -26,3 +26,12 @@ these get closest to it, in the order that changes the picture most:
 5. Backdrop: dark headland and beach close behind the wave; later an original flooded future city with a bridge.
 6. Lens: water drops on the glass, slight blur at the edges, a cool film grade.
 Each is one session. Check the frame rate on the phone after each one.
+
+## The realism workaround (tested 2026-12-21)
+- Live AI restyling of the game picture (Decart Lucy) is the only way to get the reel's exact look, and it costs about $0.01-0.02 a
+  second, roughly $36-72 an hour per player. Not free, so out.
+- What works free: real photographs laid on the 3D wave and carried by its flow, seen only from behind (the camera never leaves there).
+  Built as a trial: run `npx vite`, open `/#photo`. Code: `loadPhotoWater` and `createBillows` in src/surf/waveMesh.ts.
+- Pictures used in the trial, streamed from Pexels (free, commercial use, no credit needed): 16962476 (churning foam), 18051278 (foam lace).
+  To ship, both need saving into src/assets (about 1024 px wide each), with Michael's yes.
+- Still fake from the front: the outside of the lip. Next: photo spray sheets there, then a taller wave and the dark backdrop.

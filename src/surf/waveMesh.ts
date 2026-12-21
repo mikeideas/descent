@@ -5,7 +5,7 @@
 // edge, and faint streaks that run up the face (the water flowing up it) so the wave feels alive even when you hold still.
 // Spray: points thrown off the lip and out of the foam ball.
 import * as THREE from 'three/webgpu';
-import { vertexColor, attribute, normalWorld, positionWorld, cameraPosition, cameraViewMatrix, time, faceDirection, vec3, vec4, float, pow, max, dot, reflect, normalize, mix, saturate, sin, cos, uniform, step, mx_noise_float } from 'three/tsl';
+import { vertexColor, attribute, normalWorld, positionWorld, cameraPosition, cameraViewMatrix, time, faceDirection, vec3, vec4, float, pow, max, dot, reflect, normalize, mix, saturate, sin, cos, uniform, step, mx_noise_float, texture, vec2 } from 'three/tsl';
 import { radiusAt, spanAt, profilePoint, TAU, SHORE, SHEET, BEACH_SLOPE } from './wave';
 
 // columns: 1 m apart near the rider (30 m behind to 40 m ahead), 3 m apart further out where the fog softens it (60 m more
@@ -24,18 +24,19 @@ const noise1 = (x: number) => { const i = Math.floor(x), f = x - i, u = f * f * 
 
 function strip(cols: number, rows: number) {
   const g = new THREE.BufferGeometry();
-  const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3), nor = new Float32Array(cols * rows * 3), thin = new Float32Array(cols * rows), clear = new Float32Array(cols * rows);
+  const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3), nor = new Float32Array(cols * rows * 3), thin = new Float32Array(cols * rows), clear = new Float32Array(cols * rows), wave = new Float32Array(cols * rows * 2);
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('aThin', new THREE.BufferAttribute(thin, 1));   // 0..1 how thin the water is here (the lip glows through)
   g.setAttribute('aClear', new THREE.BufferAttribute(clear, 1));  // 0..1 shallow enough to see the sand through
+  g.setAttribute('aWave', new THREE.BufferAttribute(wave, 2));   // metres along the profile from the trough (the way the water flows), and 0..1 white water
   const idx: number[] = [];
   for (let i = 0; i < cols - 1; i++) for (let j = 0; j < rows - 1; j++) {
     const a = i * rows + j, b = (i + 1) * rows + j;
     idx.push(a, b, a + 1, b, b + 1, a + 1);
   }
   g.setIndex(idx);
-  return { g, pos, col, nor, thin, clear };
+  return { g, pos, col, nor, thin, clear, wave };
 }
 
 /** Normals straight from each column's profile (perpendicular to it in the cross-section), far cheaper than recomputing them
@@ -59,11 +60,67 @@ function columnXs(riderX: number, out: Float64Array) {
 }
 
 /** sunDir: toward the sun (world). */
-export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 1, 0.55).normalize()) {
+/** Billows of white water and mist: soft camera-facing puffs thrown off the lip all along the breaking section and blown up out of
+ *  the foam ball, growing and thinning as they drift back. One draw call. */
+function createBillows(scene: THREE.Scene, sunDir: THREE.Vector3) {
+  const N = 230, S = 128, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d')!, im = g.createImageData(S, S);
+  const n2 = (x: number, y: number) => { const X = Math.floor(x), Y = Math.floor(y), u = x - X, v = y - Y, U = u * u * (3 - 2 * u), V = v * v * (3 - 2 * v), h = (a: number, b: number) => hash(a * 7.3 + b * 131.7);
+    return (h(X, Y) * (1 - U) + h(X + 1, Y) * U) * (1 - V) + (h(X, Y + 1) * (1 - U) + h(X + 1, Y + 1) * U) * V; };
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {   // a torn, lumpy puff lit from above
+    const r = Math.hypot(x - S / 2, y - S / 2) / (S / 2), f = n2(x / 21, y / 21) * 0.5 + n2(x / 9, y / 9) * 0.3 + n2(x / 4, y / 4) * 0.2;
+    const a = Math.max(0, Math.min(1, (1 - r) * 1.9 - (1 - f) * 0.95)), o = (y * S + x) * 4, l = 205 + 50 * Math.min(1, f + (1 - y / S) * 0.45);
+    im.data[o] = l * 0.95; im.data[o + 1] = l * 0.985; im.data[o + 2] = l; im.data[o + 3] = a * 255;
+  }
+  g.putImageData(im, 0, 0);
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+  const geo = new THREE.PlaneGeometry(1, 1), alpha = new Float32Array(N); geo.setAttribute('aA', new THREE.InstancedBufferAttribute(alpha, 1));
+  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: true });
+  const smp = texture(tex); mat.colorNode = smp.rgb.mul(0.97); mat.opacityNode = smp.a.mul(attribute('aA', 'float'));
+  const mesh = new THREE.InstancedMesh(geo, mat, N); mesh.frustumCulled = false; mesh.renderOrder = 5; scene.add(mesh); void sunDir;
+  const p = new Float32Array(N * 3), v = new Float32Array(N * 3), age = new Float32Array(N).fill(9), life = new Float32Array(N).fill(1), size = new Float32Array(N), rot = new Float32Array(N), op = new Float32Array(N);
+  let next = 0, acc = 0; const m = new THREE.Matrix4(), q = new THREE.Quaternion(), qr = new THREE.Quaternion(), P = new THREE.Vector3(), Sc = new THREE.Vector3(), Z = new THREE.Vector3(0, 0, 1);
+  const add = (x: number, y: number, z: number, vx: number, vy: number, vz: number, sz: number, l: number, o: number) => { const k = next++ % N; p.set([x, y, z], k * 3); v.set([vx, vy, vz], k * 3); age[k] = 0; life[k] = l; size[k] = sz; rot[k] = Math.random() * 6.3; op[k] = o; };
+  const R = Math.random;
+  return (curlX: number, cam: THREE.Camera, dt: number) => {
+    acc += dt * 95;
+    while (acc > 1) {
+      acc--; const pick = R();
+      if (pick < 0.45) {          // the foam ball: where the lip lands and just behind it, bursting up and out toward the beach
+        const x = curlX - 6 * R() ** 1.4 + 1, rr = radiusAt(x); add(x, 0.2 + R() * rr * 1.1, (R() - 0.35) * rr * 1.7, 2 + R() * 4, 1.2 + R() * 3.2, (R() - 0.3) * 2.5, 0.9 + R() * 1.3, 0.8 + R() * 0.9, 0.85);
+      } else if (pick < 0.75) {   // the wind tearing mist off the top of the lip and blowing it back over the wave
+        const d = 24 * R() ** 1.2, x = curlX + d, rr = radiusAt(x); add(x, rr * 2.05 + R() * 0.2, (R() - 0.55) * rr, -1 + R() * 2, 0.8 + R() * 1.6, -2.5 - R() * 3, 0.5 + R() * 0.9, 0.9 + R() * 0.8, 0.4);
+      } else {                    // the broken wave rolling on behind
+        const x = curlX - 5 - 22 * R(), rr = radiusAt(x) * 0.7; add(x, 0.2 + R() * rr * 1.5, (R() - 0.25) * rr * 2.6, 1 + R() * 2, 0.6 + R() * 1.4, R() * 1.5, 1.2 + R() * 1.6, 1.1 + R(), 0.7);
+      }
+    }
+    cam.getWorldQuaternion(q);
+    for (let k = 0; k < N; k++) {
+      age[k] += dt; const u = age[k] / life[k];
+      if (u >= 1) { m.makeScale(0, 0, 0); mesh.setMatrixAt(k, m); continue; }
+      v[k * 3 + 1] -= 3.2 * dt; for (let a = 0; a < 3; a++) { v[k * 3 + a] *= 1 - 0.7 * dt; p[k * 3 + a] += v[k * 3 + a] * dt; }
+      P.fromArray(p, k * 3); const z = size[k] * (0.7 + 1.5 * u); Sc.set(z, z, 1); qr.setFromAxisAngle(Z, rot[k] + u * 0.4).premultiply(q);
+      const near = Math.min(1, Math.max(0, (P.distanceTo(cam.position) - 1.6) / 2.5));   // never a white-out right on the lens
+      alpha[k] = op[k] * Math.min(1, u * 8) * (1 - u) ** 1.1 * near; m.compose(P, qr, Sc); mesh.setMatrixAt(k, m);
+    }
+    mesh.instanceMatrix.needsUpdate = true; geo.attributes.aA.needsUpdate = true;
+  };
+}
+
+/** Photo water: real photographs of sea foam laid on the wave and carried along by its flow (up the face, over with the lip), so
+ *  the detail is a camera's, not a formula's. foamUrl: churning white water from above; laceUrl: thin foam lace on dark water. */
+export interface PhotoWater { foam: THREE.Texture; lace: THREE.Texture }
+export function loadPhotoWater(foamUrl: string, laceUrl: string): PhotoWater {
+  const l = new THREE.TextureLoader(); l.setCrossOrigin('anonymous');
+  const t = (u: string) => { const x = l.load(u); x.wrapS = x.wrapT = THREE.MirroredRepeatWrapping; x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = 8; return x; };
+  return { foam: t(foamUrl), lace: t(laceUrl) };
+}
+
+export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 1, 0.55).normalize(), photo?: PhotoWater) {
   const face = strip(COLS, ROWS), back = strip(COLS, BROWS);
   const xs = new Float64Array(COLS);
   // sunlight through the water: the colour glows a little on its own, so the inside of the tube reads bright turquoise, not black
-  const mat = waterMaterial(sunDir);
+  const mat = waterMaterial(sunDir, photo);
   const faceMesh = new THREE.Mesh(face.g, mat), backMesh = new THREE.Mesh(back.g, mat);
   faceMesh.frustumCulled = false; backMesh.frustumCulled = false; faceMesh.receiveShadow = true;
   scene.add(faceMesh, backMesh);
@@ -154,6 +211,11 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
         { const ang = j < FLAT ? 0 : Math.min((j - FLAT) / (FACE - 1) * SPAN_MAX, span);
           face.thin[i * ROWS + j] = broken ? 0.1 : ang <= Math.PI ? Math.max(0, (ang / Math.PI - 0.55) / 0.45) : 1 - 0.55 * Math.min(1, (ang - Math.PI) / Math.max(0.3, span - Math.PI)); }
         lastZ = z; lastY = y;
+        { const ang = j < FLAT ? 0 : Math.min((j - FLAT) / (FACE - 1) * SPAN_MAX, span), q = (i * ROWS + j) * 2;
+          // white water: the lip's falling edge, thickening toward the curl; everything behind the curl; its foam running out over the flats
+          const edge = Math.max(0, (k - 0.72) / 0.28), lip = Math.max(edge * 1.0, Math.max(0, (ang - Math.PI * 1.0) / (Math.PI * 0.5)) * Math.min(1, Math.max(0, 1.3 - d / 24)));
+          face.wave[q] = j < FLAT ? -z : ang * R;
+          face.wave[q + 1] = broken ? (j < FLAT ? foamK * Math.max(0, Math.min(1, 1.5 - z / (3 - d * 0.5))) : Math.min(1, 0.7 + foamK * 0.6)) : j < FLAT ? 0.35 * Math.max(0, 1 - d / 5) : Math.min(1, lip); }
         // the crest: half a turn round from the trough (straight over the barrel's axis); a broken column ends below it
         if (j === FLAT + Math.round((FACE - 1) * Math.min(1, Math.PI / SPAN_MAX, span / SPAN_MAX))) { topZ = z; topY = y; }
       }
@@ -165,6 +227,7 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
         const sm = u * u * (3 - 2 * u);
         back.pos[o] = x; back.pos[o + 1] = (topY + 0.36) * (1 - sm) - 0.36; back.pos[o + 2] = topZ - R0 * (0.12 * Math.min(1, u * 8) + 3.4 * u);
         tmp.copy(broken ? foam : mid).lerp(flatC, u); back.col[o] = tmp.r; back.col[o + 1] = tmp.g; back.col[o + 2] = tmp.b;
+        back.wave[(i * BROWS + j) * 2] = -u * 3.4 * R0; back.wave[(i * BROWS + j) * 2 + 1] = broken ? Math.max(0.15, 1 - u * 1.1) : Math.max(0, 0.5 - u * 3);
       }
       profileNormals(face.pos, face.nor, i, ROWS); profileNormals(back.pos, back.nor, i, BROWS);
       // spray: off the lip just ahead of the curl, and the foam ball exploding where it lands
@@ -176,7 +239,7 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
         emit(x + Math.random(), 0.3 + Math.random() * R0, (Math.random() - 0.3) * R0 * 1.4, 2 + Math.random() * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.5 + Math.random() * 0.6);
       }
     }
-    face.g.attributes.position.needsUpdate = true; face.g.attributes.color.needsUpdate = true; face.g.attributes.aThin.needsUpdate = true; face.g.attributes.aClear.needsUpdate = true;
+    face.g.attributes.position.needsUpdate = true; face.g.attributes.color.needsUpdate = true; face.g.attributes.aThin.needsUpdate = true; face.g.attributes.aClear.needsUpdate = true; face.g.attributes.aWave.needsUpdate = true; back.g.attributes.aWave.needsUpdate = true;
     back.g.attributes.position.needsUpdate = true; back.g.attributes.color.needsUpdate = true;
     face.g.attributes.normal.needsUpdate = true; back.g.attributes.normal.needsUpdate = true;
     sea.position.x = riderX;
@@ -188,7 +251,8 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
     }
     sprayG.attributes.position.needsUpdate = true;
   }
-  return { update, emit, TAU };
+  const billows = photo ? createBillows(scene, sunDir) : undefined;
+  return { update, emit, TAU, billows };
 }
 
 // ---- the beach: wet sand with a glassy film at the waterline, dry sand rising up to the dunes ----
@@ -235,7 +299,7 @@ export function createBeach(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35,
 // ---- the water's look, per pixel (three.js TSL; formulas after three.js's MIT ocean examples and the open water shaders in
 // docs/SKIM-PHYSICS.md v0.31): Schlick Fresnel reflection of the sky, wind ripples that move up the face (analytic sine
 // normals: cheap on a phone), a sharp sun glint, and sunlight glowing through the thin lip (subsurface scatter) ----
-function waterMaterial(sunDir: THREE.Vector3) {
+function waterMaterial(sunDir: THREE.Vector3, photo?: PhotoWater) {
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.0, side: THREE.DoubleSide });
   const L = uniform(sunDir.clone());
   const P = positionWorld, V = normalize(cameraPosition.sub(P));
@@ -276,6 +340,28 @@ function waterMaterial(sunDir: THREE.Vector3) {
     .add(refl.mul(F))
     .add(vec3(1.0, 0.97, 0.88).mul(glint))
     .add(vec3(0.12, 0.68, 0.58).mul(sss).add(body.mul(thin.mul(0.18))));
+  if (photo) {
+    const w = attribute('aWave', 'vec2'), arc = w.x, white = w.y, x = P.x;
+    // two layers of each photo at different sizes and speeds, so the repeat never shows; both slide the way the water moves
+    const wob = sin(x.mul(0.7).add(arc.mul(0.9))).mul(0.12);
+    const lace1 = texture(photo.lace, vec2(x.mul(0.13).add(wob.mul(0.2)), arc.mul(0.045).sub(time.mul(0.075)))).rgb, lace2 = texture(photo.lace, vec2(x.mul(0.31).add(0.37), arc.mul(0.085).sub(time.mul(0.13)))).rgb;
+    const churn1 = texture(photo.foam, vec2(x.mul(0.17).add(wob.mul(0.3)), arc.mul(0.12).sub(time.mul(0.28)))).rgb, churn2 = texture(photo.foam, vec2(x.mul(0.41).add(0.21), arc.mul(0.27).sub(time.mul(0.45)))).rgb;
+    const lum = (c: typeof lace1) => dot(c, vec3(0.3, 0.59, 0.11));
+    // dark, deep water that only turns turquoise where it is thin and the sun is behind it
+    const deepW = mix(vec3(0.004, 0.022, 0.045), vec3(0.01, 0.11, 0.15), saturate(arc.div(7))), glow = vec3(0.03, 0.42, 0.42).mul(thin.mul(thin)).mul(0.55);
+    const grain = lum(lace1).mul(0.6).add(lum(lace2).mul(0.4));
+    const lace = saturate(grain.sub(0.36).mul(3.2)).mul(saturate(float(0.25).add(arc.mul(0.12)))).mul(0.55);
+    const churn = lum(churn1).mul(0.55).add(lum(churn2).mul(0.45));
+    // the photo itself decides where the foam breaks up: thick where it is bright, torn open to dark water where it is not
+    const cover = saturate(white.mul(2.3).add(churn.sub(0.55).mul(2.6)).mul(saturate(white.mul(6))));
+    const waterC = deepW.add(deepW.mul(grain.mul(2.6))).add(glow.mul(grain.mul(1.2).add(0.4)));
+    const foamC = mix(vec3(0.17, 0.27, 0.34), vec3(0.93, 0.96, 0.97), saturate(churn.mul(1.75).sub(0.18)));
+    const sunSide = saturate(dot(N0, L).mul(0.5).add(0.62));
+    const wet = waterC.mul(float(1).sub(F)).add(refl.mul(F).mul(0.62)).add(vec3(1.0, 0.97, 0.88).mul(glint));
+    mat.colorNode = vec3(0, 0, 0); mat.roughnessNode = float(1);
+    mat.emissiveNode = mix(mix(wet, vec3(0.62, 0.76, 0.8).mul(sunSide), lace), foamC.mul(sunSide), cover);
+    mat.opacityNode = max(float(1).sub(clr.mul(0.62)).add(F.mul(clr).mul(0.5)), cover).min(1);
+  }
   return mat;
 }
 

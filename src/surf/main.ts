@@ -12,9 +12,11 @@ import { newMotion, stepMotion, type MotionEvent } from '../skate/motion';
 import { createSound } from '../skate/sound';
 import type { SkateInput } from '../skate/sim';
 import { newSurfer, stepSurfer, startRun, place, loaded, chainMult, SP } from './sim';
-import { createWave, createBeach } from './waveMesh';
+import { createWave, createBeach, loadPhotoWater } from './waveMesh';
 import { createProps } from './props';
 import { newChase, stepChase, type V3 } from './chaseCam';
+import { Room, riderOf, roomCode, validRoom } from './net';
+import { createFriends } from './friends';
 import { makeSkimboard, SKIM } from './skimboard';
 import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY, peelAt } from './wave';
 
@@ -49,7 +51,9 @@ Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near:
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
-const wave = createWave(scene, SUN);
+// TRIAL (dev server only, #photo): photographs streamed from Pexels to judge the look
+const photoWater = import.meta.env.DEV && /photo/.test(location.hash) ? loadPhotoWater('https://images.pexels.com/photos/16962476/pexels-photo-16962476.jpeg?auto=compress&w=1024', 'https://images.pexels.com/photos/18051278/pexels-photo-18051278.jpeg?auto=compress&w=1024') : undefined;
+const wave = createWave(scene, SUN, photoWater);
 const beach = createBeach(scene, SUN);
 const props = createProps(scene, SUN);
 
@@ -131,6 +135,25 @@ const panel = css(document.createElement('div'), 'position:fixed;inset:0;display
 const card = css(document.createElement('div'), 'width:min(480px,92vw);max-height:88vh;overflow:auto;padding:20px;border-radius:16px;background:#f2f5f4;color:#10222a;font:14px/1.5 system-ui');
 panel.appendChild(card); document.body.append(menuBtn, panel);
 let menuOpen = false;
+// ---- riding with friends: a private room behind a link (./net.ts) ----
+const roomEl = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(6px + env(safe-area-inset-bottom));pointer-events:none;z-index:5;font:800 11px system-ui;letter-spacing:.06em;color:#fff;text-shadow:0 1px 4px rgba(0,30,50,0.8)');
+document.body.appendChild(roomEl);
+let shareNote = '';
+const room = new Room(() => {
+  const n = room.riders.size + 1;
+  roomEl.textContent = room.state === 'on' ? (n > 1 ? `${n} RIDING` : 'WAITING FOR FRIENDS') : room.state === 'joining' ? 'JOINING…' : room.state === 'lost' ? 'RECONNECTING…' : room.state === 'full' ? 'THAT ROOM IS FULL' : '';
+  if (room.note) { s.last = { name: room.note, points: 0, t: 0 }; room.note = ''; }
+  if (menuOpen) paintMenu();
+});
+const friends = createFriends(scene, room);
+const roomLink = () => `${location.origin}${location.pathname}?room=${room.code}`;
+const setRoom = (code: string) => { if (code) room.join(code); else room.leave(); history.replaceState(null, '', `${location.pathname}${code ? `?room=${code}` : ''}${location.hash}`); };
+const shareRoom = async () => {
+  if (!room.code) setRoom(roomCode());
+  try { if (navigator.share && input.touch) await navigator.share({ title: 'Endless Barrel', text: 'Come ride with me', url: roomLink() }); else { await navigator.clipboard.writeText(roomLink()); shareNote = 'Link copied. Send it to a friend.'; } } catch { shareNote = 'Send this link to a friend:'; }
+  paintMenu();
+};
+{ const c = new URLSearchParams(location.search).get('room'); if (validRoom(c)) setTimeout(() => room.join(c)); }
 // every view is behind the rider; first person is only a choice in the menu, never on a button you can brush by accident
 type View = 'behind' | 'close' | 'pov';
 const savedView = localStorage.getItem('descent.cam');
@@ -145,6 +168,9 @@ const paintMenu = () => {
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular (left foot forward)</button><button id="st-g" style="${b(settings.goofy)}">Goofy (right foot forward)</button></div>
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">CAMERA</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="cv-b" style="${b(view === 'behind')}">Behind</button><button id="cv-c" style="${b(view === 'close')}">Close behind</button><button id="cv-p" style="${b(view === 'pov')}">First person</button></div>
+  <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">RIDE WITH FRIENDS</div>
+  <div style="display:flex;gap:8px;margin-bottom:6px"><button id="rm-s" style="${b(!!room.code)}">${room.code ? 'Share the link again' : 'Start a room and share it'}</button>${room.code ? `<button id="rm-l" style="${b(false)}">Leave</button>` : ''}</div>
+  <div style="opacity:.75;margin-bottom:14px;overflow-wrap:anywhere">${room.code ? `${shareNote} <b>${roomLink()}</b><br>${room.riders.size ? `${room.riders.size + 1} riding.` : 'Waiting for friends.'}` : 'Up to 8 of you on the same wave. Friends need the game password too.'}</div>
   <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. Up = toward the nose, down = toward the tail. The feet on the sticks point the way yours do: toes to the ${settings.goofy ? 'left' : 'right'}.</div>
   <div><b>Turn</b>: both sticks left = turn left, both sticks right = turn right${input.touch ? '' : ' (or LT / RT, Q / E)'}. A turn is never a trick.</div>
   <div><b>Tricks</b>: load both feet, then flick. <b>Load</b>: both sticks down (weight on the tail) or both forward (nose), hold a beat until it says LOADED. <b>Flick</b>: both straight across = pop; ${fr} stick out to the side = flip; ${bk} stick out to the side = shove-it; both, opposite ways = flip and shove-it together. Loaded forward the feet swap jobs. It works in the air off the lip too. One stick alone, or lifting your thumbs, does nothing.</div>
@@ -164,6 +190,8 @@ const paintMenu = () => {
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the beach</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#st-g')!.onclick = () => { saveSettings({ goofy: true }); paintMenu(); };
+  card.querySelector<HTMLButtonElement>('#rm-s')!.onclick = () => { void shareRoom(); };
+  const lv = card.querySelector<HTMLButtonElement>('#rm-l'); if (lv) lv.onclick = () => { shareNote = ''; setRoom(''); paintMenu(); };
   for (const [id, v] of [['#cv-b', 'behind'], ['#cv-c', 'close'], ['#cv-p', 'pov']] as const) card.querySelector<HTMLButtonElement>(id)!.onclick = () => { setView(v); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#close')!.onclick = () => setMenu(false);
 };
@@ -175,7 +203,7 @@ let padStart = false;
 
 // ---- test hooks ----
 let override: SkateInput | null = null, paused = false, camOverride: { pos: THREE.Vector3; look: THREE.Vector3 } | null = null;
-(window as unknown as { __surf: unknown }).__surf = { s, SP, camera, scene, place: () => place(s), cam: (c: typeof camOverride) => { camOverride = c; }, set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
+(window as unknown as { __surf: unknown }).__surf = { s, room, SP, camera, scene, place: () => place(s), cam: (c: typeof camOverride) => { camOverride = c; }, set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
 
 const motion = newMotion();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
@@ -447,6 +475,9 @@ function render() {
   if (camOverride) { camera.position.copy(camOverride.pos); camera.lookAt(camOverride.look); }   // test hook: a fixed camera
   pumpKick = Math.max(0, pumpKick - fdt * 2.5);
   if (Math.abs(camera.fov - chase.fov) > 0.01) { camera.fov = chase.fov; camera.updateProjectionMatrix(); }
+  wave.billows?.(s.curlX, camera, fdt);
+  if (room.riders.size) room.send(riderOf(s, motion.crouch));
+  friends(s.curlX, fdt);
   // ---- HUD ----
   const last = s.last;
   const call = last ? callout(last.name) : null;
