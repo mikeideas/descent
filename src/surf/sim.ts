@@ -186,6 +186,16 @@ function rideOver(s: Surfer, why: string) {
   s.last = { name: s.rideScore > 0 ? `${why}: ${s.rideScore} pts` : why, points: 0, t: 0 };
 }
 
+/** Board view: each stick is its foot as you see it looking down at the board while you ride: the nose off to the screen's
+ *  left (regular) or right (goofy), your toes pointing up the screen, your heels down. Converted to the classic layout the
+ *  sim reads (up = toward the nose, sideways = toes / heels), so in board view: both sticks up = lean on your toes, apart
+ *  left and right = feet spread toward the nose and tail, the back stick pushed toward the tail and let go = pop. */
+export function boardView(v: Stick, goofy: boolean): Stick {
+  const sg = goofy ? -1 : 1;
+  const nose = v.x * sg, toe = -v.y;   // stance space: y negative = toward the nose, x positive = toes
+  return { x: toe * sg, y: nose };     // back to a raw stick (stanceSticks mirrors x for goofy)
+}
+
 /** The stance sticks, split into what the skim moves read and what the skate trick reader sees.
  *  spread: sticks apart up and down (one up, one down); slide: sticks apart sideways (+ = tail stick toe side, nose stick heel
  *  side: pushed away from each other). The trick reader gets the sticks with the spread and the slide taken out, so holding a

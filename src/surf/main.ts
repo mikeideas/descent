@@ -11,7 +11,7 @@ import { createSkateInput } from '../skate/input';
 import { newMotion, stepMotion, type MotionEvent } from '../skate/motion';
 import { createSound } from '../skate/sound';
 import type { SkateInput } from '../skate/sim';
-import { newSurfer, stepSurfer, startRun, place, SP } from './sim';
+import { newSurfer, stepSurfer, startRun, place, boardView, SP } from './sim';
 import { createWave, createBeach } from './waveMesh';
 import { makeSkimboard, SKIM } from './skimboard';
 import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY, peelAt } from './wave';
@@ -104,6 +104,7 @@ const panel = css(document.createElement('div'), 'position:fixed;inset:0;display
 const card = css(document.createElement('div'), 'width:min(480px,92vw);max-height:88vh;overflow:auto;padding:20px;border-radius:16px;background:#f2f5f4;color:#10222a;font:14px/1.5 system-ui');
 panel.appendChild(card); document.body.append(menuBtn, panel);
 let menuOpen = false;
+let sticks: 'board' | 'classic' = localStorage.getItem('descent.sticks') === 'classic' ? 'classic' : 'board';
 const paintMenu = () => {
   const fr = settings.goofy ? 'right' : 'left', bk = settings.goofy ? 'left' : 'right';
   const b = (on: boolean) => `flex:1;padding:11px 0;border-radius:10px;font:800 13px system-ui;border:1.5px solid #10222a;background:${on ? '#10222a' : 'transparent'};color:${on ? '#f2f5f4' : '#10222a'}`;
@@ -111,7 +112,12 @@ const paintMenu = () => {
   <div style="opacity:.7;margin-bottom:12px">Run down the beach, drop the board on the wet sand, skim out and get barrelled by a shorebreak that never ends.</div>
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STANCE</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular (left foot forward)</button><button id="st-g" style="${b(settings.goofy)}">Goofy (right foot forward)</button></div>
-  <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot.</div>
+  <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STICKS</div>
+  <div style="display:flex;gap:8px;margin-bottom:8px"><button id="sk-b" style="${b(sticks === 'board')}">Board view (looking down)</button><button id="sk-c" style="${b(sticks === 'classic')}">Classic (up = nose)</button></div>
+  <div style="opacity:.75;margin-bottom:12px">${sticks === 'board'
+    ? `Board view: each stick is your foot as you see it looking down at the board. The nose is to the ${settings.goofy ? 'right' : 'left'}, your toes point up the screen. <b>Lean on your toes</b>: both sticks up. <b>Heels</b>: both down. <b>Spread your feet</b>: sticks apart toward the nose and tail. <b>Turn the board sideways</b>: sticks apart up and down. <b>Pump</b>: swing both sticks up and down, rail to rail (the snake: one leads, the other follows). <b>Pop</b>: back stick toward the tail, let go.`
+    : `Classic: up on a stick = toward the nose, sideways = toes / heels (the skate game's layout).`}</div>
+  <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. The moves below are written in Classic terms; in board view use the mapping above.</div>
   <div><b>Run</b>: hold RUN (pad A, Space) for a steady run; <b>tap RUN fast to sprint</b> (each tap is a harder stride: that is how you catch the wave). Or step each stick up in turn. Either stick sideways steers.</div>
   <div><b>Drop</b>: on the dark wet sand, DROP (pad B, X), or pop (${bk} stick down, let it snap back). Dry sand stops the board dead; too late and you are wading.</div>
   <div><b>Carve</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, Q / E)'}.</div>
@@ -127,6 +133,8 @@ const paintMenu = () => {
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#st-g')!.onclick = () => { saveSettings({ goofy: true }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#close')!.onclick = () => setMenu(false);
+  card.querySelector<HTMLButtonElement>('#sk-b')!.onclick = () => { sticks = 'board'; try { localStorage.setItem('descent.sticks', 'board'); } catch { /* */ } paintMenu(); };
+  card.querySelector<HTMLButtonElement>('#sk-c')!.onclick = () => { sticks = 'classic'; try { localStorage.setItem('descent.sticks', 'classic'); } catch { /* */ } paintMenu(); };
 };
 const setMenu = (o: boolean) => { menuOpen = o; panel.style.display = o ? 'flex' : 'none'; if (o) paintMenu(); };
 menuBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); setMenu(!menuOpen); });
@@ -151,7 +159,10 @@ function step(dt: number) {
   if (e.swap) saveSettings({ goofy: !settings.goofy });
   if (e.respawn) startRun(s, s.curlX);
   if (menuOpen || paused) return;
-  const inp = override ?? input.read();
+  const raw = override ?? input.read();
+  // board view (the default): on the board the sticks are your feet as you see them looking down; on the beach they stay plain
+  const onBoardNow = s.mode === 'face' || s.mode === 'hop' || s.mode === 'launch';
+  const inp = !override && sticks === 'board' && onBoardNow ? { ...raw, left: boardView(raw.left, s.goofy), right: boardView(raw.right, s.goofy) } : raw;
   const wasGround = s.grounded, wasBail = s.bailT > 0, wasMode = s.mode;
   const ev = stepSurfer(s, inp, dt);
   const mev: MotionEvent[] = [];

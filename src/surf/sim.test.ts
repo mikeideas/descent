@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newSurfer, stepSurfer, respawn, skimSticks, readPump, newPump, SP, type Surfer, type PumpState } from './sim';
+import { newSurfer, stepSurfer, respawn, skimSticks, readPump, newPump, boardView, SP, type Surfer, type PumpState } from './sim';
 import { sTop, barrelK, spanAt, profilePoint, facePoint, peelAt, SHORE, SHEET } from './wave';
 import type { SkateInput } from '../skate/sim';
 
@@ -265,5 +265,19 @@ describe('skim', () => {
     const plain = tube(false), grabbed = tube(true);
     expect(grabbed.name).toMatch(/Rail-grab/);
     expect(grabbed.pts).toBeGreaterThan(plain.pts);
+  });
+  it('board view: the sticks are the feet seen looking down (nose to the side, toes up), the same moves as classic', () => {
+    for (const goofy of [false, true]) {
+      const noseSide = goofy ? 1 : -1;
+      // toes up = classic toe side; toward the nose (screen left regular / right goofy) = classic up
+      const toe = boardView({ x: 0, y: -1 }, goofy), nose = boardView({ x: noseSide, y: 0 }, goofy);
+      expect(nose.x + 0).toBe(0); expect(nose.y).toBe(-1);
+      expect(Math.abs(toe.x)).toBe(1); expect(toe.y === 0).toBe(true);
+      // both sticks up in board view carves the same way as both sticks to the toe side in classic
+      const a = onWave(), b = onWave(); a.goofy = b.goofy = goofy;
+      run(a, () => I({ left: boardView({ x: 0, y: -0.8 }, goofy), right: boardView({ x: 0, y: -0.8 }, goofy) }), 0.5);
+      run(b, () => I({ left: { x: 0.8 * (goofy ? -1 : 1), y: 0 }, right: { x: 0.8 * (goofy ? -1 : 1), y: 0 } }), 0.5);
+      expect(Math.abs(a.th - b.th)).toBeLessThan(1e-9);
+    }
   });
 });
