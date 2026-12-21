@@ -99,18 +99,32 @@ describe('skim', () => {
     for (let i = 0; i < 60 * 9 && s.mode !== 'out'; i++) stepSurfer(s, I({ push: true }), dt);
     expect(s.mode).toBe('out');
   });
-  it('without pumping the barrel runs away from you; pumping with both sticks keeps you in it', () => {
-    const lone = newSurfer(), pumped = newSurfer(); const a = skimmer(false), b = skimmer(true);
-    let tubeB = 0, loneEnd = '', pumpedEnd = '';
-    for (let i = 0; i < 60 * 30; i++) {
-      stepSurfer(lone, a(lone), dt); stepSurfer(pumped, b(pumped), dt);
-      if (pumped.inTube) tubeB += dt;
-      if (!loneEnd && lone.wipe) loneEnd = lone.wipe;
-      if (!pumpedEnd && (pumped.wipe || pumped.mode === 'out')) pumpedEnd = pumped.wipe || 'out';
-    }
-    expect(loneEnd).toMatch(/Caught|Closed/);   // the curl runs you down
-    expect(pumpedEnd).toBe('');                 // still riding after 30 s
-    expect(tubeB).toBeGreaterThan(10);
+  it('the wave carries you in its sweet spot; sitting deep you have to pump or the curl takes you', () => {
+    // a glider on a good line: the wave alone keeps it in the barrel
+    const glide = onWave(); glide.x = glide.curlX + 10; glide.V = 8;
+    const hold = (s: Surfer) => { const wantTh = Math.max(-0.5, Math.min(0.5, -(s.sx - sTop(s.R) * 0.45) * 0.8)); return (s.th - wantTh) * 2.5 * 0.7; };
+    let tube = 0;
+    for (let i = 0; i < 60 * 25; i++) { const x = Math.max(-1, Math.min(1, hold(glide))); stepSurfer(glide, I({ left: { x, y: 0 }, right: { x, y: 0 } }), dt); if (glide.inTube) tube += dt; }
+    expect(glide.wipe).toBe('');
+    expect(tube).toBeGreaterThan(18);
+    // deep (stall back to 3 m from the curl): without pumping it is caught, pumping holds the deep barrel
+    const deep = (pump: boolean) => {
+      const s = onWave(); s.x = s.curlX + 6; s.V = 9; let t = 0, deepT = 0;
+      for (let i = 0; i < 60 * 20 && !s.wipe; i++) { t += dt;
+        const x = Math.max(-1, Math.min(1, hold(s) + (pump && s.V < peelAt(s.curlX) + 0.3 && s.sx < sTop(s.R) * 0.6 ? pumpX(t) * 0.8 : 0)));
+        stepSurfer(s, I({ left: { x, y: 0 }, right: { x, y: 0 }, brake: s.d > 4 && s.V > peelAt(s.curlX) - 0.5 }), dt); if (s.inTube && s.d < 5) deepT += dt; }
+      return { wipe: s.wipe, deepT };
+    };
+    const lazy = deep(false), pumped = deep(true);
+    expect(lazy.wipe).toMatch(/Caught|Closed/);
+    expect(pumped.wipe).toBe('');
+    expect(pumped.deepT).toBeGreaterThan(8);
+  });
+  it('skimming up onto the face in the sweet spot the wave picks you up and throws you along', () => {
+    const s = onWave(); s.x = s.curlX + 8; s.sx = -0.5; s.th = 0.6; s.V = 5;
+    run(s, () => I(), 0.2);
+    expect(s.catchT).toBeLessThan(0.2);
+    expect(s.V).toBeGreaterThan(6.2);
   });
   it('the pump needs both feet in rhythm: one stick or the wrong tempo scores far less', () => {
     const score = (both: boolean, half: number) => {

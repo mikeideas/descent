@@ -27,6 +27,13 @@ export function spanAt(d: number): number {
 export const barrelK = (d: number) => clamp((spanAt(d) - 1.3 * Math.PI) / (0.4 * Math.PI));
 /** 0..1 the wave's push: strongest in the pocket by the curl, fading out on the shoulder. */
 export const pocketK = (d: number) => (d < 0 ? 1 : Math.exp(-d / 20));
+/** 0..1 how hard the wave drives you forward at d m ahead of the curl: a sweet spot in the pocket about 7 m ahead, where the
+ *  face is steepest just in front of the falling lip; it fades fast further out on the shoulder (a little push is left there)
+ *  and right under the lip as it lands. Ride the sweet spot and the wave carries you; drift out of it and it lets you go. */
+export const pushK = (d: number) => {
+  if (d < 0) return Math.max(0, 0.6 * (1 + d / 2));
+  return Math.max(Math.exp(-(((d - 7) / 9) ** 2)) * (d < 7 ? 0.6 + 0.4 * d / 7 : 1), 0.16 * Math.exp(-d / 40));
+};
 /** Arc length (m) from the trough to the top of the rideable face (the vertical wall). */
 export const sTop = (R: number) => R * Math.PI / 2;
 

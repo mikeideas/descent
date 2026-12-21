@@ -16,14 +16,15 @@
 // The rider is a Skater (../skate/sim.ts) with extra fields, so the skate body motion and rider pose run on it unchanged.
 import { newSkater, G, type Skater, type SkateInput } from '../skate/sim';
 import { stepTricks, stanceSticks, leanInput, startAir, type TrickEvent, type TrickInput, type Stick } from '../skate/tricks';
-import { radiusAt, peelAt, barrelK, pocketK, sTop, facePoint, surfaceAt, SHORE, SHEET } from './wave';
+import { radiusAt, peelAt, barrelK, pocketK, pushK, sTop, facePoint, surfaceAt, SHORE, SHEET } from './wave';
 
 export const SP = {
   // on the wave
   TURN: 2.7,         // rad/s carve rate at full input
   TURN_ACC: 14,      // rad/s^2
-  THRUST: 2.7,       // m/s^2 the wave's push in the pocket on a vertical face
-  BASE: 0.5,         // m/s^2 push anywhere on the face
+  THRUST: 4.0,       // m/s^2 the wave's push in its sweet spot (pushK) on a steep face: riding there, the wave carries you
+  BASE: 0.35,        // m/s^2 push anywhere on the face
+  CATCH_DV: 2.2,     // m/s the wave gives you when you skim up onto its face in the sweet spot (it picks you up and throws you along)
   DRAG: 0.019,       // per metre, water drag (V^2)
   FRICTION: 0.35,    // m/s^2 on the wave
   LIFT: 0.9,         // m/s the face carries you up (the water flowing up it) in the pocket
@@ -98,6 +99,8 @@ export interface Surfer extends Skater {
   pump: PumpState;
   pumpQ: number;     // 0..1 the last swing's quality (HUD)
   pumpOn: number;    // 0..1 how much you are in a pumping rhythm right now (decays without good swings)
+  push: number;      // m/s^2 the wave is driving you forward right now (the HUD and the feel read it)
+  catchT: number;    // seconds since the wave picked you up (feedback), large when it has not
   steerAvg: number;  // the slow part of the steering (what you mean to do, under the pump's swing)
   runPhase: number;  // 0..1 through a stride (rider animation)
   stepSide: number;  // the last stick step (-1 left, +1 right)
@@ -115,7 +118,7 @@ export function newSurfer(goofy = false): Surfer {
   const s = newSkater(goofy) as Surfer;
   Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
-    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0,
+    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99,
     runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, gateN: false, gateT: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
   startRun(s, 0);
   return s;
@@ -144,7 +147,7 @@ export function respawn(s: Surfer, curlX: number) {
 function resetRide(s: Surfer) {
   s.h = s.vh = s.ya = s.vya = 0; s.grounded = true; s.bailT = 0; s.fakie = false; s.lean = 0; s.yawVel = 0;
   s.inTube = false; s.tubeT = 0; s.deepT = 0; s.snapArm = 0; s.cutArm = false; s.combo = 0;
-  s.spread = 0; s.slideA = 0; s.slideHold = 0; s.slide180 = 0; s.slideMax = 0; s.slideT = 0; s.pumpQ = 0; s.pump = newPump(); s.pumpOn = 0; s.steerAvg = 0;
+  s.spread = 0; s.slideA = 0; s.slideHold = 0; s.slide180 = 0; s.slideMax = 0; s.slideT = 0; s.pumpQ = 0; s.pump = newPump(); s.pumpOn = 0; s.steerAvg = 0; s.push = 0; s.catchT = 99;
   s.dropT = 0; s.outT = 0; s.rideScore = 0; s.wipe = ''; s.stepSide = 0;
   Object.assign(s.tricks, { phase: 'ride', caught: true, caughtL: true, caughtR: true, flip: 0, flipTarget: 0, shuv: 0, shuvTarget: 0, spin: 0, spinVel: 0 });
 }
@@ -330,7 +333,8 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   const f = facePoint(s.sx, s.R);
   let a = -G * f.dyds * Math.sin(s.th);
   if (s.mode === 'face' && onFace) {
-    a += (SP.THRUST * pk * Math.sin(Math.min(f.incline + 0.25, Math.PI / 2)) + SP.BASE) * Math.max(0, Math.cos(s.th) * 0.6 + 0.4);
+    s.push = (SP.THRUST * pushK(s.d) * Math.sin(Math.min(f.incline + 0.25, Math.PI / 2)) + SP.BASE) * Math.max(0, Math.cos(s.th) * 0.6 + 0.4);
+    a += s.push;
     a += SP.SLIDE_FALL * side * Math.sin(Math.min(f.incline, Math.PI / 2)) * (0.5 + 0.5 * pk);   // sideways on the face: it lets go and runs down
   }
   s.stall = inp.brake && s.mode === 'face'; s.braking = s.stall;
@@ -349,6 +353,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   if (s.mode !== 'launch') s.V = Math.max(0, s.V + a * dt);
 
   // ---- move ----
+  const sx0 = s.sx;
   if (s.mode === 'launch') {
     s.ya += s.vya * dt; s.vya -= G * dt; s.airT += dt;
     s.x += s.V * Math.cos(s.th) * dt;
@@ -367,6 +372,14 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     }
   }
   if (s.bailT > 0) { place(s); return ev; }
+  // the catch: skimming up onto the face, the moving water grabs the board and throws you along the line
+  s.catchT += dt;
+  if (s.mode === 'face' && sx0 <= 0 && s.sx > 0 && Math.sin(s.th) > 0 && s.catchT > 2) {
+    const k = pushK(s.d);
+    s.V += SP.CATCH_DV * k; s.catchT = 0;
+    if (k > 0.35) award(s, k > 0.75 ? 'In the pocket' : 'Caught the wave', Math.round(60 * k));
+  }
+  if (s.mode !== 'face') s.push = 0;
 
   // ---- landing ----
   const landed = (s.mode === 'hop' && s.h <= 0 && s.vh < 0) || (s.mode === 'launch' && s.ya <= 0 && s.vya < 0);
