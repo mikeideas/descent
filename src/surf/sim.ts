@@ -16,7 +16,7 @@
 // The rider is a Skater (../skate/sim.ts) with extra fields, so the skate body motion and rider pose run on it unchanged.
 import { newSkater, G, type Skater, type SkateInput } from '../skate/sim';
 import { stepTricks, flickTrick, stanceSticks, leanInput, startAir, type TrickEvent, type TrickInput, type Stick } from '../skate/tricks';
-import { radiusAt, peelAt, barrelK, pocketK, pushK, sTop, facePoint, surfaceAt, SHORE, SHEET, PEEL } from './wave';
+import { radiusAt, faceR, peelAt, barrelK, pocketK, pushK, sTop, facePoint, surfaceAt, SHORE, SHEET, PEEL } from './wave';
 
 export const SP = {
   // on the wave
@@ -65,12 +65,12 @@ export const SP = {
   // the whole wave
   PUMP_PCT: 0.13,    // share of speed added by a perfect pump timed on the drop, in the pocket
   PUMP_DV: 0.5,      // m/s fixed part of a perfect pump
-  PUMP_PACE: 1.35,   // x peel speed where pumping stops adding
+  PUMP_PACE: 1.7,    // x peel speed where pumping stops adding (high enough to get out in front of the barrel)
   // carving up and down the face is a pump too: each turn at the bottom after a real drop adds speed (the legs press through
   // the bottom of the turn), the turn at the top a little (unweighting); this one runs to 1.5x the wave so S-turns can carry
   // you out of the barrel and ahead of the wave
   CARVE_PCT: 0.14,   // share of speed a full-height bottom turn adds
-  CARVE_PACE: 1.5,
+  CARVE_PACE: 1.9,
   RAIL_DRAG: 1.1,    // m/s^2 a rail grab drags (a little: it holds you, it does not stop you)
   PUMP_HALF: 0.42,   // s: the ideal time from one side to the other (about 1.2 full pumps a second)
   // the sideways hydroplane
@@ -340,7 +340,8 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   const pushEdge = inp.push && !s.prevPush; s.prevPush = inp.push;
   s.curlX += peelAt(s.curlX) * dt;
   if (s.last) s.last.t += dt;
-  s.R = radiusAt(s.x); s.d = s.x - s.curlX;
+  s.d = s.x - s.curlX; s.R = faceR(s.x, s.d);
+  if ((s.mode === 'face' || s.mode === 'hop') && s.sx > sTop(s.R)) s.sx = sTop(s.R);   // the shoulder is lower: you ride down with it
   s.surface = surfaceAt(s.sx);
   if (s.tricks.phase === 'setup') s.tricks.phase = 'ride';   // (set below while loaded, for the crouch only)
 

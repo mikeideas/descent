@@ -151,3 +151,9 @@ Michael (2026-12-21), with a second reference clip (a multiplayer skim game) and
   Durable Object behind the password). Friends are drawn 0.16 s late to hide a bad line. Nothing is sent while you are alone.
 - Free limits a day: 100,000 requests, 20 messages count as one, so about 55 rider-hours; and about 28 hours of rooms being open.
 - Riders pass through each other; scores are not shared yet.
+
+## v0.39: the barrel ends; the front is reachable (Michael, 2026-12-21)
+- From 20 m ahead of the curl the wave eases down (wave.ts shoulderK: to 40% of its height by 100 m) and the lip fades
+  (spanAt: 0.56 pi by 82 m), so out in front it is a smooth open shoulder, not an endless tube. faceR(x, d) is the size everywhere.
+- Pumping now adds speed up to 1.7x the wave (was 1.35x) and carving up to 1.9x (was 1.5x): pumping on the beat gets you 85-90 m
+  ahead of the curl in 40 s (test "you can get out in front of the barrel").

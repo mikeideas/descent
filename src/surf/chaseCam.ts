@@ -2,7 +2,7 @@
 // It rides the same surface the board does: a point some metres back along your line, lifted off the water. When the wave leaves no
 // room it slides in close and low behind you; it never goes round, through the water, or out in front. The aim keeps you centred,
 // then tips down (and, if it has to, widens) until every corner of the board is inside the frame and above the thumb controls.
-import { facePoint, sTop, radiusAt, spanAt, shoreY } from './wave';
+import { facePoint, sTop, faceR, spanAt, shoreY } from './wave';
 
 export interface V3 { x: number; y: number; z: number }
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -12,7 +12,7 @@ const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** True where a camera would be in (or within `pad` m of) the water, the sand or the foam. */
 export function inWater(x: number, y: number, z: number, curlX: number, pad = 0.28): boolean {
   if (y < (z > 0 ? shoreY(z) : 0) + pad) return true;
-  const d = x - curlX, R0 = radiusAt(x), R = d < -1.5 ? R0 * (0.5 + 0.5 * Math.exp((d + 1.5) / 4)) : R0;   // the broken wave slumps
+  const d = x - curlX, R0 = faceR(x, d), R = d < -1.5 ? R0 * (0.5 + 0.5 * Math.exp((d + 1.5) / 4)) : R0;   // the broken wave slumps
   const dy = y - R, r = Math.hypot(z, dy), sweep = ((-Math.PI / 2 - Math.atan2(dy, z)) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
   if (sweep <= Math.PI) return r > R - pad && y < 2 * R + 0.4;                         // the face, up to the crest
   if (sweep > spanAt(d) + 0.08) return false;                                           // past the lip's edge: open air
@@ -31,7 +31,7 @@ export const CAM = { FAR: 3.9, CLOSE: 2.8, FOOT: 4.4, MIN: 1.25, LOW: 0.5, BOTTO
 /** The spot `k` (0..1) of the way out behind the rider: closer in is also lower. */
 function spot(c: ChaseCam, s: Subject, k: number): V3 {
   const back = lerp(Math.min(CAM.MIN, c.back), c.back, k), h = lerp(CAM.LOW, c.h, k);
-  const x = s.x - Math.cos(c.yaw) * back, R = radiusAt(x), f = facePoint(Math.min(Math.min(s.sx, sTop(radiusAt(s.x))) - Math.sin(c.yaw) * back, sTop(R) * 0.97), R);
+  const x = s.x - Math.cos(c.yaw) * back, R = faceR(x, x - s.curlX), f = facePoint(Math.min(Math.min(s.sx, sTop(faceR(s.x, s.x - s.curlX))) - Math.sin(c.yaw) * back, sTop(R) * 0.97), R);
   const ny = f.ny + 0.6, nz = f.nz, n = Math.hypot(ny, nz);                              // off the water, leaning toward straight up
   return { x, y: f.y + ny / n * h + c.ly, z: f.z + nz / n * h + c.lz };
 }
@@ -48,7 +48,7 @@ export function stepChase(c: ChaseCam, s: Subject, board: V3[], head: V3, aspect
   c.back = lerp(c.back, s.foot ? CAM.FOOT : s.close ? CAM.CLOSE : CAM.FAR + Math.max(0, s.V - 8) * 0.06, e(4));
   c.h = lerp(c.h, s.foot ? 2.1 : s.close ? 0.85 : 1.05, e(4));
   // in a hop or an air it lifts with you
-  const f = facePoint(Math.min(s.sx, sTop(radiusAt(s.x))), radiusAt(s.x));
+  const Rs = faceR(s.x, s.x - s.curlX), f = facePoint(Math.min(s.sx, sTop(Rs)), Rs);
   c.ly = lerp(c.ly, s.y - f.y, e(12)); c.lz = lerp(c.lz, s.z - f.z, e(12));
   // the furthest spot behind you with nothing but air between it and you
   const cx = s.x, cy = lerp(s.y, head.y, 0.5), cz = lerp(s.z, head.z, 0.5);

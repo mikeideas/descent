@@ -304,6 +304,24 @@ describe('skim', () => {
   });
 });
 
+describe('the front of the wave', () => {
+  it('ahead of the barrel the wave smooths out into a lower, open shoulder', async () => {
+    const { shoulderK, spanAt, barrelK } = await import('./wave');
+    expect(shoulderK(10)).toBe(1); expect(shoulderK(90)).toBeLessThan(0.6);
+    expect(spanAt(90)).toBeLessThan(Math.PI * 0.7); expect(barrelK(60)).toBe(0);
+  });
+  it('pumping on the beat and carving, you can get out in front of the barrel onto the shoulder', () => {
+    const s = onWave(); let far = 0, beat = 0;
+    for (let i = 0; i < 60 * 40 && !s.wipe; i++) {
+      beat += 1 / 60; const tap = (beat % (2 * SP.PUMP_HALF)) < 0.06 || ((beat + SP.PUMP_HALF) % (2 * SP.PUMP_HALF)) < 0.06;
+      const want = sTop(s.R) * (0.5 + 0.25 * Math.sin(beat * 1.6)), turn = Math.max(-1, Math.min(1, (s.sx - want) * 1.2 + s.th * 2.5));
+      stepSurfer(s, I({ turn: s.goofy ? -turn : turn, push: tap }), 1 / 60); far = Math.max(far, s.d);
+    }
+    console.log('furthest ahead of the curl', far.toFixed(0), 'm', s.wipe);
+    expect(far).toBeGreaterThan(45);
+  });
+});
+
 describe('tricks: load both feet, then flick', () => {
   type V = [number, number];
   const lerp = (a: V, b: V, k: number) => ({ x: a[0] + (b[0] - a[0]) * k, y: a[1] + (b[1] - a[1]) * k });

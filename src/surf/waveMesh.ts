@@ -6,7 +6,7 @@
 // Spray: points thrown off the lip and out of the foam ball.
 import * as THREE from 'three/webgpu';
 import { vertexColor, attribute, normalWorld, positionWorld, cameraPosition, cameraViewMatrix, time, faceDirection, vec3, vec4, float, pow, max, dot, reflect, normalize, mix, saturate, sin, cos, uniform, step, mx_noise_float, texture, vec2 } from 'three/tsl';
-import { radiusAt, spanAt, profilePoint, TAU, SHORE, SHEET, BEACH_SLOPE } from './wave';
+import { radiusAt, faceR, spanAt, profilePoint, TAU, SHORE, SHEET, BEACH_SLOPE } from './wave';
 
 // columns: 1 m apart near the rider (30 m behind to 40 m ahead), 3 m apart further out where the fog softens it (60 m more
 // behind for the wide view looking back at the curl, 150 m ahead), each tier snapped to its own grid so nothing swims
@@ -172,7 +172,7 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
   function update(riderX: number, curlX: number, t: number, dt: number) {
     columnXs(riderX, xs);
     for (let i = 0; i < COLS; i++) {
-      const x = xs[i], d = x - curlX, R0 = radiusAt(x), span1 = i > 0 ? x - xs[i - 1] : 1;
+      const x = xs[i], d = x - curlX, R0 = faceR(x, d), span1 = i > 0 ? x - xs[i - 1] : 1;
       const broken = d < 0;
       // behind the curl the barrel closes into whitewater over a few metres (no hard seam at the curl): the lip comes down,
       // the foam takes over, and further back the heap slumps lower and its foam runs in over the flats toward the beach

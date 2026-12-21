@@ -12,6 +12,11 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * clamp(t);
 
 /** Barrel radius (m) at a point along the wave: about 2.2 m (a lip about 4 m over the trough), swelling and easing in sections. */
 export const radiusAt = (x: number) => 2.2 * (1 + 0.14 * Math.sin(x / 110) + 0.06 * Math.sin(x / 37 + 1));
+/** The wave's size d m ahead of the curl: full height through the barrel, then it eases down into a smooth, lower shoulder
+ *  out in front (Michael: the barrel must end somewhere, so you can get out ahead of it). */
+export const shoulderK = (d: number) => d <= 20 ? 1 : 1 - 0.6 * Math.min(1, ((d - 20) / 80) ** 1.2);
+/** Radius of the face at x, d m ahead of the curl. */
+export const faceR = (x: number, d: number) => radiusAt(x) * shoulderK(d);
 /** How fast the curl runs along the wave (m/s): 11 give or take 1.4, so some sections race and some slow down. Riding with
  *  the curl you go about this fast (40 km/h, around a pro's top speed in a contest), so this sets the game's speed. */
 export const PEEL = 8;   // slowed from 11 (Michael: slower, so you can learn to carve, get out in front and air off it)
@@ -23,7 +28,7 @@ export function spanAt(d: number): number {
   if (d < 3) return lerp(1.9, 1.74, d / 3) * Math.PI;
   if (d < 14) return 1.74 * Math.PI;
   if (d < 42) return lerp(1.74, 1.06, (d - 14) / 28) * Math.PI;
-  return 1.06 * Math.PI;
+  return lerp(1.06, 0.56, (d - 42) / 40) * Math.PI;   // the lip fades out: an open, rounded shoulder by 80 m ahead
 }
 /** 0..1 how much of a barrel the column is (1 = the lip is over you). */
 export const barrelK = (d: number) => clamp((spanAt(d) - 1.3 * Math.PI) / (0.4 * Math.PI));

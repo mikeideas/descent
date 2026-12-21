@@ -5,7 +5,7 @@ import { createRider, type Pose } from '../skate/rider';
 import { DECK } from '../skate/board';
 import { newMotion } from '../skate/motion';
 import { makeSkimboard, SKIM } from './skimboard';
-import { facePoint, sTop, radiusAt } from './wave';
+import { facePoint, sTop, faceR } from './wave';
 import type { Rider, Room } from './net';
 
 export const TEES = [0xe4572e, 0x2e86de, 0xf2b705, 0x2ca58d, 0x9b5de5, 0xf15bb5, 0xeeeeee, 0x4a4a4a];
@@ -21,7 +21,7 @@ function makeFriend(scene: THREE.Scene, id: number) {
     hide() { rig.visible = carried.visible = false; first = true; },
     draw(r: Rider, curlX: number, side: number, dt: number) {
       const foot = r.mode === 'run' || r.mode === 'drop' || r.mode === 'out';
-      const x = curlX + r.d + (r.sx < -12 ? side : side * Math.max(0, Math.min(1, (-r.sx - 6) / 6))), R = radiusAt(x), f = facePoint(Math.min(r.sx, sTop(R)), R);   // on the beach they start beside you, not inside you
+      const x = curlX + r.d + (r.sx < -12 ? side : side * Math.max(0, Math.min(1, (-r.sx - 6) / 6))), R = faceR(x, x - curlX), f = facePoint(Math.min(r.sx, sTop(R)), R);   // on the beach they start beside you, not inside you
       const up = v(0, 1, 0), fwd = v(Math.cos(r.th), 0, -Math.sin(r.th)), n = v(0, f.ny, f.nz), sg = r.goofy ? -1 : 1;
       if (r.mode === 'launch') fwd.set(Math.cos(r.th) >= 0 ? 1 : -1, 0, 0);
       else if (!foot) { up.set(0, f.ny + 1.1, f.nz).normalize(); fwd.set(Math.cos(r.th), Math.sin(r.th) * f.ty, Math.sin(r.th) * f.tz); }

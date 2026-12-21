@@ -18,7 +18,7 @@ import { newChase, stepChase, type V3 } from './chaseCam';
 import { Room, riderOf, roomCode, validRoom } from './net';
 import { createFriends } from './friends';
 import { makeSkimboard, SKIM } from './skimboard';
-import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY, peelAt } from './wave';
+import { facePoint, sTop, barrelK, radiusAt, faceR, spanAt, shoreY, peelAt } from './wave';
 
 // phones: a lower pixel-ratio cap, a smaller shadow map, and the resolution steps down (and back up) with the frame time
 const PHONE = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -273,7 +273,7 @@ let lastFrame = performance.now(), clock = 0, railK = 0;
 /** Keep the camera out of the water: inside the tube's circle on the seaward side (and out of the curtain of a barrel's lip),
  *  and above the surface over the flats and the beach. */
 function keepDry(c: THREE.Vector3) {
-  const d = c.x - s.curlX, R = radiusAt(c.x), bk = barrelK(d), broken = d < 0;
+  const d = c.x - s.curlX, R = faceR(c.x, d), bk = barrelK(d), broken = d < 0;
   const dz = c.z, dy = c.y - R, dist = Math.hypot(dz, dy), inner = R - 0.3;
   if (!broken && dist > inner) {
     if (c.z < 0 && c.y < 2 * R + 0.3) { c.z = dz / dist * inner; c.y = R + dy / dist * inner; }
