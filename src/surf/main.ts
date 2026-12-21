@@ -72,7 +72,8 @@ const input = createSkateInput({ push: 'RUN', brake: 'DROP', shoulder: false, fe
 const sound = createSound();
 
 const s = newSurfer(settings.goofy);
-onSettings(() => { s.goofy = settings.goofy; });
+input.setStance(settings.goofy);
+onSettings(() => { s.goofy = settings.goofy; input.setStance(settings.goofy); });
 
 // ---- HUD ----
 const css = (el: HTMLElement, st: string) => { el.style.cssText = st; return el; };
@@ -136,7 +137,7 @@ const paintMenu = () => {
   <div style="opacity:.7;margin-bottom:12px">Run down the beach, drop the board on the wet sand, skim out and get barrelled by a shorebreak that never ends.</div>
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STANCE</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular (left foot forward)</button><button id="st-g" style="${b(settings.goofy)}">Goofy (right foot forward)</button></div>
-  <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. Up = toward the nose, down = toward the tail.</div>
+  <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. Up = toward the nose, down = toward the tail. The feet on the sticks point the way yours do: toes to the ${settings.goofy ? 'left' : 'right'}.</div>
   <div><b>Turn</b>: both sticks left = turn left, both sticks right = turn right${input.touch ? '' : ' (or LT / RT, Q / E)'}. A turn is never a trick.</div>
   <div><b>Tricks</b>: load both feet, then flick. <b>Load</b>: both sticks down (weight on the tail) or both forward (nose), hold a beat until it says LOADED. <b>Flick</b>: both straight across = pop; ${fr} stick out to the side = flip; ${bk} stick out to the side = shove-it; both, opposite ways = flip and shove-it together. Loaded forward the feet swap jobs. It works in the air off the lip too. One stick alone, or lifting your thumbs, does nothing.</div>
   <div><b>Run</b>: hold RUN (pad A, Space) for a steady run; <b>tap RUN fast to sprint</b> (each tap is a harder stride: that is how you catch the wave). Or step each stick up in turn. Either stick sideways steers.</div>

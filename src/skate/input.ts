@@ -8,8 +8,14 @@ import type { SkateInput } from './sim';
 
 const SIZE = 140, KNOB = 60, R = 46; // px: ring, knob, full deflection
 
-// a bare footprint (a right foot: big toe on the left, the inside); the left stick shows it mirrored
-const FOOT = (fill: string, mirror = false) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 62'><g fill='${fill}'${mirror ? " transform='translate(40,0) scale(-1,1)'" : ''}><path d='M21 60c-9 0-13-8-13-17 0-8 3-12 3-18 0-6 3-10 10-10s10 5 10 12c0 6-2 9-2 16 0 9-1 17-8 17z'/><circle cx='9.5' cy='10' r='4.4'/><circle cx='16' cy='6' r='3.5'/><circle cx='22' cy='4.6' r='3.1'/><circle cx='27.6' cy='5.8' r='2.8'/><circle cx='32.4' cy='9' r='2.5'/></g></svg>`)}")`;
+/** Which way each foot points on its stick, as you see your own feet looking down with the board's nose up the screen: goofy you
+ *  face left, so the toes point left; regular you face right. The back foot sits nearly straight across the board, the front foot
+ *  opens a little toward the nose. Degrees clockwise from toes-up. */
+export const footAngle = (side: 'left' | 'right', goofy: boolean) => (goofy ? -1 : 1) * ((side === 'right') === goofy ? 65 : 85);
+
+// a bare foot from above, drawn as a RIGHT foot: big toe and arch on its left (the inside). The left foot is its mirror image, so
+// the two big toes are always on the sides that face each other. The letter stays upright however the foot is turned.
+const FOOT = (side: 'left' | 'right', deg: number) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><g transform='rotate(${deg} 32 32)'><g fill='#fff' fill-opacity='.94'${side === 'left' ? " transform='translate(64,0) scale(-1,1)'" : ''}><path d='M15 25C15 20 20 19 26 18C34 16.5 46 21 47.5 29C48.5 36 43 42 41 50C40 57 36 61 31 61C25 61 22 57 22.5 51C23 44 25 41 22 36C19.5 32 15 30 15 25Z'/><ellipse cx='19.5' cy='10.5' rx='5.6' ry='7'/><ellipse cx='28.8' cy='8.8' rx='3.3' ry='4.6'/><ellipse cx='35.6' cy='10.6' rx='3' ry='4.1'/><ellipse cx='41.6' cy='14.2' rx='2.7' ry='3.6'/><ellipse cx='46.4' cy='19' rx='2.4' ry='3'/></g></g><text x='32' y='37' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='900' font-size='14' fill='#14303a'>${side === 'left' ? 'L' : 'R'}</text></svg>`)}")`;
 
 export function createSkateInput(labels: { push?: string; brake?: string; shoulder?: boolean; feet?: boolean; reset?: boolean } = {}) {
   const keys = new Set<string>();
@@ -26,6 +32,10 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
   let pushHeld = false, brakeHeld = false, grabLHeld = false, grabRHeld = false;
   let pushBtn: HTMLElement | null = null, brakeBtn: HTMLElement | null = null;
 
+  const paintFeet: ((goofy: boolean) => void)[] = [];
+  /** Turn the foot icons to the rider's stance. */
+  const setStance = (goofy: boolean) => { for (const f of paintFeet) f(goofy); };
+
   if (touch) {
     const css = (el: HTMLElement, st: string) => { el.style.cssText = st; return el; };
     const mkStick = (side: 'left' | 'right') => {
@@ -36,7 +46,8 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
         `position:absolute;left:${(SIZE - KNOB) / 2}px;top:${(SIZE - KNOB) / 2}px;width:${KNOB}px;height:${KNOB}px;border-radius:50%;` +
         'background:rgba(20,22,26,0.45);pointer-events:none');
       if (labels.feet) {   // each stick is a foot: the knob is that foot's print (left stick = left foot)
-        knob.style.background = `${FOOT('rgba(255,255,255,0.92)', side === 'left')} center / 62% no-repeat, rgba(20,22,26,0.5)`;
+        const paint = (goofy: boolean) => { knob.style.background = `${FOOT(side, footAngle(side, goofy))} center / 96% no-repeat, rgba(20,22,26,0.5)`; };
+        paint(false); paintFeet.push(paint);
         knob.style.boxShadow = 'inset 0 0 0 2px rgba(255,255,255,0.5)';
       }
       ring.appendChild(knob);
@@ -143,5 +154,5 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
     pushBtn.style.boxShadow = k > 0.01 ? `0 0 0 ${Math.round(3 + 9 * k)}px rgba(127,240,224,${(0.75 * k).toFixed(2)})` : '';
     pushBtn.style.transform = k > 0.01 ? `scale(${(1 + 0.08 * k).toFixed(3)})` : '';
   };
-  return { read, touch, takeEdges, setLabels, pulse };
+  return { read, touch, takeEdges, setLabels, pulse, setStance };
 }
