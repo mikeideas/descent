@@ -187,7 +187,7 @@ const paintMenu = () => {
   <div><b>Pump</b>: <b>hold PUMP</b> and you pump on every beat for you. For more speed, <b>tap PUMP when it glows</b> (about twice a second): PERFECT and GOOD taps beat holding; mashing does nothing. Or swing the sticks left and right together, about two swings a second, in time (both thumbs together count most). Each good pump adds up to 13% speed, most when you are low on the face or heading down it (pumping while you climb is worth half). The PUMP bar lights and the phone buzzes on each one. PACE shows your speed against the wave: under 1.0x the curl is catching you. Pumping tops out at about 1.35x, so stall to sit back in the barrel.</div>
   <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper. <b>Rail grab</b>: hold GRAB on the wave and your back hand grabs the rail: it holds you tight to the face (you slide less, turn sharper) and a barrel ridden holding it scores 40% more.</div>
   <div><b>Carve for speed</b>: S-turns up and down the face pump too. Each turn at the bottom after a real drop presses speed out of the wave (CARVE PUMP); big turns can carry you out of the barrel and ahead of the wave. <b>Snake pump</b>: swing one stick and let the other follow a beat later, like your weight rolling from the front foot to the back: the best pump there is.</div>
-  <div style="margin-bottom:14px"><b>Air</b>: both sticks the same way spins you; load and flick for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
+  <div style="margin-bottom:14px"><b>Rollover</b>: out on the rolling part of the wave (no lip), race straight up the face: you go up over the top, past the crest, and drop back onto the face. <b>Air</b>: both sticks the same way spins you; load and flick for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the beach</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
@@ -339,7 +339,11 @@ function render() {
   if (s.mode === 'launch' || onFoot) {
     up.set(0, 1, 0);
     fwd.set(Math.cos(s.th), 0, -Math.sin(s.th));
-    if (s.mode === 'launch') fwd.set(Math.cos(s.th) >= 0 ? 1 : -1, 0, 0);
+    if (s.mode === 'launch') {
+      fwd.set(Math.cos(s.th) >= 0 ? 1 : -1, 0, 0);
+      // a rollover: the board tips over the rounded top with you, toward the back of the wave, and comes back level to land
+      if (s.rollover) { const a = 0.7 * (-(s.z + s.R - 0.15)) / (0.75 * s.R); up.set(0, Math.cos(a), -Math.sin(a)); }
+    }
   } else {
     // the body stands between the surface's normal and straight up (leaning into a steep face); the board stays flat on the
     // face: the difference is drawn as rail on the pivot below

@@ -14,7 +14,17 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * clamp(t);
 export const radiusAt = (x: number) => 2.2 * (1 + 0.14 * Math.sin(x / 110) + 0.06 * Math.sin(x / 37 + 1));
 /** The wave's size d m ahead of the curl: full height through the barrel, then it eases down into a smooth, lower shoulder
  *  out in front (Michael: the barrel must end somewhere, so you can get out ahead of it). */
-export const shoulderK = (d: number) => d <= 20 ? 1 : 1 - 0.6 * Math.min(1, ((d - 20) / 80) ** 1.2);
+export const shoulderK = (d: number) => d <= 10 ? 1 : 1 - 0.55 * Math.min(1, ((d - 10) / 60) ** 1.1);
+/** Where an air off the top of the face is, across the wave (z), at height ya over the top. Under a lip the crest hangs over you, so you
+ *  arc out toward the beach past it and drop back in; on the rolling part there is no lip: a rollover, up and over the rounded top,
+ *  out above the back of the wave, then back down onto the face. */
+export const isRoll = (d: number) => spanAt(d) < 0.8 * Math.PI;
+/** How far over the rounded top an air at height ya can go: only once it is up clear of the top (0..1). */
+export function rollClear(R: number, ya: number, d: number) {
+  const top = R * Math.sin(Math.max(0, spanAt(d) - Math.PI / 2));   // the rounded top's height above the vertical part of the face
+  return Math.max(0, Math.min(1, (ya - top + 0.15) / 0.45));
+}
+export const launchZ = (R: number, ya: number, over: boolean, d = 99) => over ? -R + 0.15 - 0.75 * R * (1 - Math.exp(-ya / 0.45)) * rollClear(R, ya, d) : -R + 0.15 + R * (1 - Math.exp(-ya / 0.5));
 /** Radius of the face at x, d m ahead of the curl. */
 export const faceR = (x: number, d: number) => radiusAt(x) * shoulderK(d);
 /** How fast the curl runs along the wave (m/s): 11 give or take 1.4, so some sections race and some slow down. Riding with
@@ -24,11 +34,13 @@ export const peelAt = (curlX: number) => PEEL + 1.4 * Math.sin(curlX / 90);
 
 /** Angle (rad) the inside profile sweeps from the trough, by distance ahead of the curl (d, m). */
 export function spanAt(d: number): number {
+  // a rolling wave with a short barrel only at its end by the curl (Michael: a roll, a little barrel on the last 30%, not a long tube)
   if (d < 0) return Math.PI * 0.95;
   if (d < 3) return lerp(1.9, 1.74, d / 3) * Math.PI;
-  if (d < 14) return 1.74 * Math.PI;
-  if (d < 42) return lerp(1.74, 1.06, (d - 14) / 28) * Math.PI;
-  return lerp(1.06, 0.56, (d - 42) / 40) * Math.PI;   // the lip fades out: an open, rounded shoulder by 80 m ahead
+  if (d < 9) return 1.74 * Math.PI;
+  if (d < 24) return lerp(1.74, 1.0, (d - 9) / 15) * Math.PI;
+  if (d < 45) return lerp(1.0, 0.56, (d - 24) / 21) * Math.PI;
+  return 0.56 * Math.PI;
 }
 /** 0..1 how much of a barrel the column is (1 = the lip is over you). */
 export const barrelK = (d: number) => clamp((spanAt(d) - 1.3 * Math.PI) / (0.4 * Math.PI));

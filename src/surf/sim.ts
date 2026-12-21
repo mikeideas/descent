@@ -16,7 +16,7 @@
 // The rider is a Skater (../skate/sim.ts) with extra fields, so the skate body motion and rider pose run on it unchanged.
 import { newSkater, G, type Skater, type SkateInput } from '../skate/sim';
 import { stepTricks, flickTrick, stanceSticks, leanInput, startAir, type TrickEvent, type TrickInput, type Stick } from '../skate/tricks';
-import { radiusAt, faceR, peelAt, barrelK, pocketK, pushK, sTop, facePoint, surfaceAt, SHORE, SHEET, PEEL } from './wave';
+import { radiusAt, faceR, isRoll, launchZ, peelAt, barrelK, pocketK, pushK, sTop, facePoint, surfaceAt, SHORE, SHEET, PEEL } from './wave';
 
 export const SP = {
   // on the wave
@@ -95,6 +95,7 @@ export interface Surfer extends Skater {
   mode: Mode;
   h: number; vh: number;           // hop: height off the surface along its normal, and its speed
   ya: number; vya: number;         // launch: height over the top of the face, and its speed
+  rollover: boolean;               // this air is a rollover (over the rolling part, no lip)
   R: number; d: number;            // barrel radius here; m ahead of the curl
   inTube: boolean; tubeT: number; deepT: number; bestTube: number; tubes: number;
   stall: boolean;
@@ -137,7 +138,7 @@ export interface Surfer extends Skater {
 
 export function newSurfer(goofy = false): Surfer {
   const s = newSkater(goofy) as Surfer;
-  Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
+  Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, rollover: false, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
     spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpFA: newPump(), flickT: 99, flickHop: 0, foreAft: 0, prevRaw: 0, pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99, tapT: 9, carveSeg: 0, carveHi: 0, carveLo: 0, carveT: 99, railGrab: false, railT: 0, chain: [], chainPts: 0, chainT: 0, banked: null, skimDist: 0, waveDist: 0, beatT: 0, tapRate: '', tapRateT: 99, held: 0,
     runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, load: newLoad(), outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
@@ -559,10 +560,10 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     else for (const e of lev) if (e.kind === 'land') {
       const half = Math.round(Math.abs(s.tricks.lastSpin) / Math.PI) % 2 === 1;
       if (half) { s.fakie = !s.fakie; s.V *= 0.85; }   // a skimboard has no fins: land it backwards and ride on
-      const name = e.name === 'Ollie' ? (fromLaunch ? 'Air' : 'Hop') : e.name;
+      const name = e.name === 'Ollie' ? (fromLaunch ? (s.rollover ? 'Rollover' : 'Air') : 'Hop') : e.name;
       const pts = Math.round((fromLaunch ? e.points * 2 + 150 : e.points) * (1 + 0.1 * Math.min(10, s.combo)));
       if (name !== 'Hop') s.combo++;
-      award(s, (fromLaunch && name !== 'Air' ? 'Air ' : '') + name, name === 'Hop' ? 0 : pts);
+      award(s, (fromLaunch && name !== 'Air' && name !== 'Rollover' ? (s.rollover ? 'Rollover ' : 'Air ') : '') + name, name === 'Hop' ? 0 : pts);
     }
   }
   s.grounded = s.mode === 'face';
@@ -684,14 +685,14 @@ function stepRun(s: Surfer, inp: SkateInput, tin: TrickInput, brakeEdge: boolean
 
 function launch(s: Surfer, vy: number) {
   s.snapArm = 0; s.cutArm = false;
-  s.mode = 'launch'; s.ya = 0.02; s.vya = Math.max(2, vy); s.grounded = false; s.airT = 0; s.takeoff = s.th;
+  s.mode = 'launch'; s.ya = 0.02; s.vya = Math.max(2, vy); s.grounded = false; s.airT = 0; s.takeoff = s.th; s.rollover = isRoll(s.d);
   if (s.tricks.phase === 'ride' || s.tricks.phase === 'setup') startAir(s.tricks);
 }
 
 /** World position and velocity from the line coordinates (camera, rider, body motion); also the dropped board's spot. */
 export function place(s: Surfer) {
   const top = sTop(s.R), f = facePoint(Math.min(s.sx, top), s.R);
-  if (s.mode === 'launch') { s.y = s.R + s.ya; s.z = -s.R + 0.15 + s.R * (1 - Math.exp(-s.ya / 0.5)); }   // the crest hangs over the wall: an air arcs out past it and drops back in
+  if (s.mode === 'launch') { s.y = s.R + s.ya; s.z = launchZ(s.R, s.ya, s.rollover, s.d); }
   else { s.y = f.y + f.ny * s.h; s.z = f.z + f.nz * s.h; }
   if (s.mode === 'swim') s.y -= Math.min(0.55, Math.max(0, SHORE - (-s.sx)) * 0.07);   // waist-deep further out, ankle-deep at the edge
   if (s.mode === 'drop' || s.mode === 'swim') { const b = facePoint(s.bS, s.R); s.bY = b.y; s.bZ = b.z; }

@@ -5,7 +5,7 @@ import { createRider, type Pose } from '../skate/rider';
 import { DECK } from '../skate/board';
 import { newMotion } from '../skate/motion';
 import { makeSkimboard, SKIM } from './skimboard';
-import { facePoint, sTop, faceR } from './wave';
+import { facePoint, sTop, faceR, isRoll, launchZ } from './wave';
 import type { Rider, Room } from './net';
 
 export const TEES = [0xe4572e, 0x2e86de, 0xf2b705, 0x2ca58d, 0x9b5de5, 0xf15bb5, 0xeeeeee, 0x4a4a4a];
@@ -28,7 +28,7 @@ function makeFriend(scene: THREE.Scene, id: number) {
       if (!foot) { fwd.applyAxisAngle(up, (r.spin + r.slide) * sg); if (r.fakie) fwd.negate(); }
       const right = v().crossVectors(fwd, up).normalize(); fwd.crossVectors(up, right).normalize();
       q.setFromRotationMatrix(M.makeBasis(right, up, fwd.clone().negate())); if (first) rig.quaternion.copy(q); else rig.quaternion.slerp(q, 1 - Math.exp(-20 * dt)); first = false;
-      const at = r.mode === 'launch' ? v(x, R + r.ya, -R + 0.15 + R * (1 - Math.exp(-r.ya / 0.5))) : v(x, f.y + f.ny * r.h - (r.mode === 'swim' ? 0.4 : 0), f.z + f.nz * r.h);
+      const at = r.mode === 'launch' ? v(x, R + r.ya, launchZ(R, r.ya, isRoll(r.d), r.d)) : v(x, f.y + f.ny * r.h - (r.mode === 'swim' ? 0.4 : 0), f.z + f.nz * r.h);
       rig.position.copy(at); if (!foot) rig.position.addScaledVector(r.mode === 'launch' ? up : n, SKIM.T + 0.012).addScaledVector(up, -DECK.TOP);
       const rail = r.mode === 'launch' || foot ? 0 : Math.asin(Math.max(-1, Math.min(1, v().crossVectors(up, n).dot(fwd.clone().negate()))));
       pivot.rotation.set(0, sg * r.shuv * Math.PI, -r.lean + rail + sg * r.flip * Math.PI * 2); pivot.position.y = DECK.TOP;

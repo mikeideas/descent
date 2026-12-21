@@ -157,3 +157,10 @@ Michael (2026-12-21), with a second reference clip (a multiplayer skim game) and
   (spanAt: 0.56 pi by 82 m), so out in front it is a smooth open shoulder, not an endless tube. faceR(x, d) is the size everywhere.
 - Pumping now adds speed up to 1.7x the wave (was 1.35x) and carving up to 1.9x (was 1.5x): pumping on the beat gets you 85-90 m
   ahead of the curl in 40 s (test "you can get out in front of the barrel").
+
+## v0.40: a rolling wave with a short barrel, and rollovers (Michael, 2026-12-21)
+- The barrel is now only by the curl: full tube to 9 m ahead, the lip shrinking away by 24 m, an open rolling face by 45 m; the wave
+  lowers from 10 m ahead to 45% of its height by 70 m (wave.ts spanAt, shoulderK).
+- Rollover: on the rolling part (span under 0.8 pi) racing up off the top takes you up and over the rounded top, out above the back of the
+  wave, and back down onto the face. You only go over once you are up clear of the top (rollClear), so you never pass through water.
+  Scored as "Rollover". The board tips over the top with you. The camera eases into the open air behind you during any air.

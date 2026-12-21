@@ -46,7 +46,7 @@ describe('surf sim', () => {
     for (let i = 0; i < 240; i++) { stepSurfer(s, I(), dt); if (s.mode === 'launch') launched = true; }
     expect(launched).toBe(true);
     expect(s.mode).toBe('face');
-    expect(s.last?.name).toMatch(/Air/);
+    expect(s.last?.name).toMatch(/Air|Rollover/);
   });
   it('steering up the face in the barrel puts you into the lip', () => {
     const s = onWave(); s.x = s.curlX + 7; s.th = 1.0; s.V = 10;
@@ -309,6 +309,12 @@ describe('the front of the wave', () => {
     const { shoulderK, spanAt, barrelK } = await import('./wave');
     expect(shoulderK(10)).toBe(1); expect(shoulderK(90)).toBeLessThan(0.6);
     expect(spanAt(90)).toBeLessThan(Math.PI * 0.7); expect(barrelK(60)).toBe(0);
+  });
+  it('racing up the rolling part (no lip) is a rollover: up over the top, out past the crest, back down onto the face', () => {
+    const s = onWave(); s.x = s.curlX + 55; s.sx = 0.3; s.th = 0.9; s.V = 11; let over = false, back = 0;
+    for (let i = 0; i < 240; i++) { stepSurfer(s, I(), dt); if (s.mode === 'launch') { over = over || s.rollover; back = Math.min(back, s.z + s.R); } }
+    expect(over).toBe(true); expect(back).toBeLessThan(-0.5);
+    expect(s.mode).toBe('face'); expect(s.last?.name).toMatch(/Rollover/);
   });
   it('pumping on the beat and carving, you can get out in front of the barrel onto the shoulder', () => {
     const s = onWave(); let far = 0, beat = 0;
