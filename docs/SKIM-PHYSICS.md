@@ -75,3 +75,10 @@ Michael (2026-12-21): "I still can't manage to get speed".
 - Stick pumping is forgiving: a swing from a third of the way out counts, 0.2-0.7 s a swing still scores well, one thumb alone gets a little over half. Swings faster than 0.2 s score nothing.
 - Feel: a big km/h readout (teal when you are faster than the wave), and the view widens up to 16 degrees with speed.
 - Measured (bot, full ride from the beach): gliding averages 32 km/h on the face (top 43); tapping PUMP averages 39 km/h (top 56). Tapping fast enough outruns the barrel, so stall to sit back in.
+
+## v0.29.1: a PUMP button that teaches itself
+Michael (2026-12-21): "I'm not sure how to pump" (on the PUMP button).
+- Hold PUMP: you pump on every beat automatically (medium strength). Nothing to learn, and you get speed.
+- Tap PUMP when it glows: the button swells and glows on a beat every 0.42 s. Within 0.08 s of the beat = PERFECT (strongest), within 0.16 s = GOOD, else EARLY / LATE (a little); taps under 0.16 s apart = TOO FAST (nothing). The rating flashes over the speedometer.
+- The first 4 times you reach the wave a tip says "HOLD PUMP for speed. Tap it with the glow for more." (keyboard: Space / pad A).
+- Tested: holding beats gliding, tapping on the beat beats holding, off-beat taps give little.

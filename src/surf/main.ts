@@ -86,6 +86,10 @@ const waveBar = css(document.createElement('div'), 'width:90px;height:8px;border
 const waveFill = css(document.createElement('div'), 'height:100%;width:0;background:#ffffff;border-radius:4px;transition:width .1s');
 waveBar.appendChild(waveFill); waveBox.append('WAVE', waveBar);
 const stanceEl = document.createElement('span'), slideEl = document.createElement('span'), paceEl = document.createElement('span');
+// how the last PUMP tap landed, over the PUMP bar
+const rateEl = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(210px + env(safe-area-inset-bottom));pointer-events:none;z-index:5;font:900 16px system-ui;letter-spacing:.08em;text-shadow:0 1px 4px rgba(0,30,50,0.7);transition:opacity .25s;opacity:0');
+document.body.appendChild(rateEl);
+let pumpTips = Number(localStorage.getItem('descent.pumptips') ?? '0'), tipT = 99, wasOnFace = false;
 meter.append(stanceEl, waveBox, pumpBox, paceEl, slideEl);
 // a big speedometer over the meters
 const speedEl = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(172px + env(safe-area-inset-bottom));pointer-events:none;z-index:5;' +
@@ -114,7 +118,7 @@ const paintMenu = () => {
   <div><b>Wide stance</b>: sticks apart up and down (front foot up, back foot down). Steadier, and the board can go fully sideways.</div>
   <div><b>Hydroplane sideways</b>: push the sticks apart sideways (${fr} stick ${fr}, ${bk} stick ${bk}), or toward each other for the other way. On the wave face the board lets go and runs down it fast; on flat water it scrubs speed. Hold it fully round with a wide stance for a 180 slide. Swing it back straight for a kick.</div>
   <div><b>Ride the wave</b>: the wave carries you. Its push is strongest in the pocket, about 7 m ahead of where it breaks and high on the face; the WAVE bar shows how hard it is driving you (teal = the sweet spot). Skim up onto the face there and it picks you up and throws you along. Drift out onto the shoulder and it lets you go.</div>
-  <div><b>Pump</b>: tap <b>PUMP</b> in rhythm, about two taps a second (mashing does nothing), or swing the sticks left and right together, about two swings a second, in time (both thumbs together count most). Each good pump adds up to 13% speed, most when you are low on the face or heading down it (pumping while you climb is worth half). The PUMP bar lights and the phone buzzes on each one. PACE shows your speed against the wave: under 1.0x the curl is catching you. Pumping tops out at about 1.35x, so stall to sit back in the barrel.</div>
+  <div><b>Pump</b>: <b>hold PUMP</b> and you pump on every beat for you. For more speed, <b>tap PUMP when it glows</b> (about twice a second): PERFECT and GOOD taps beat holding; mashing does nothing. Or swing the sticks left and right together, about two swings a second, in time (both thumbs together count most). Each good pump adds up to 13% speed, most when you are low on the face or heading down it (pumping while you climb is worth half). The PUMP bar lights and the phone buzzes on each one. PACE shows your speed against the wave: under 1.0x the curl is catching you. Pumping tops out at about 1.35x, so stall to sit back in the barrel.</div>
   <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper.</div>
   <div style="margin-bottom:14px"><b>Air</b>: pop = push the ${bk} stick <i>straight</i> down and let go (carving never pops). In the air, flick the ${fr} stick on its own for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
@@ -342,12 +346,22 @@ function render() {
   tubeEl.style.opacity = s.inTube && s.tubeT > 0.3 ? '1' : '0';
   tubeEl.textContent = `IN THE BARREL ${s.tubeT.toFixed(1)}`;
   const wetNow = s.mode === 'run' && s.surface === 'sheet';
-  hintEl.textContent = s.mode === 'run' ? (wetNow ? 'WET SAND: DROP NOW' : s.hint) : '';
+  hintEl.textContent = s.mode === 'run' ? (wetNow ? 'WET SAND: DROP NOW' : s.hint) : tipT < 5 && !onFoot ? (input.touch ? 'HOLD PUMP for speed. Tap it with the glow for more.' : 'HOLD SPACE (pad A) to pump. Tap it on the beat for more.') : '';
   hintEl.style.opacity = hintEl.textContent ? '1' : '0';
   hintEl.style.color = wetNow ? '#7ff0e0' : '#fff';
   meter.style.opacity = onFoot ? '0' : '1';
   speedEl.innerHTML = `${Math.round(s.V * 3.6)}<span style="font:800 13px system-ui;opacity:.8"> km/h</span>`;
   speedEl.style.color = s.V > peelAt(s.curlX) ? '#7ff0e0' : '#fff';
+  // the PUMP beat: the button swells and glows on each beat while you are on the wave
+  const beatPh = (s.beatT % SP.PUMP_HALF) / SP.PUMP_HALF, beatK = s.sx > 0 && !onFoot ? Math.max(0, 1 - Math.min(beatPh, 1 - beatPh) * 6) : 0;
+  input.pulse(beatK);
+  rateEl.textContent = s.tapRate === 'Hold' ? 'AUTO PUMP' : s.tapRate.toUpperCase();
+  rateEl.style.opacity = s.tapRateT < 0.45 && !onFoot ? '1' : '0';
+  rateEl.style.color = s.tapRate === 'Perfect' ? '#7ff0e0' : s.tapRate === 'Good' || s.tapRate === 'Hold' ? '#ffffff' : '#ffb08a';
+  // the first few rides: say how to pump as you reach the wave
+  const onFaceNow = s.mode === 'face' && s.sx > 0;
+  if (onFaceNow && !wasOnFace && pumpTips < 4) { tipT = 0; pumpTips++; try { localStorage.setItem('descent.pumptips', String(pumpTips)); } catch { /* */ } }
+  wasOnFace = onFaceNow; tipT += fdt;
   pumpFill.style.width = `${Math.round(s.pump.glow * s.pump.q * 100)}%`;
   waveFill.style.width = `${Math.round(Math.min(1, s.push / (SP.THRUST * 0.85)) * 100)}%`;
   waveFill.style.background = s.push > SP.THRUST * 0.6 ? '#7ff0e0' : '#ffffff';

@@ -101,6 +101,8 @@ export interface Surfer extends Skater {
   pumpOn: number;    // 0..1 how much you are in a pumping rhythm right now (decays without good swings)
   push: number;      // m/s^2 the wave is driving you forward right now (the HUD and the feel read it)
   tapT: number;      // seconds since the last PUMP button tap
+  beatT: number;     // the PUMP beat clock (the button pulses every PUMP_HALF s)
+  tapRate: string; tapRateT: number; held: number;   // how the last tap landed (Perfect / Good / Early / Late / Hold) and when
   catchT: number;    // seconds since the wave picked you up (feedback), large when it has not
   steerAvg: number;  // the slow part of the steering (what you mean to do, under the pump's swing)
   runPhase: number;  // 0..1 through a stride (rider animation)
@@ -119,7 +121,7 @@ export function newSurfer(goofy = false): Surfer {
   const s = newSkater(goofy) as Surfer;
   Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
-    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99, tapT: 9,
+    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99, tapT: 9, beatT: 0, tapRate: '', tapRateT: 99, held: 0,
     runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, gateN: false, gateT: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
   startRun(s, 0);
   return s;
@@ -323,12 +325,25 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   // ---- the pump: both feet swung rail to rail in a rhythm ----
   let pq = readPump(s.pump, raw.nose, raw.tail, dt);
   // the PUMP button: tap it in rhythm, one tap per weight shift (about two a second); the first tap after a pause counts too
+  // the PUMP button runs on a beat (one every PUMP_HALF s; the button pulses with it). Hold it and you pump on every beat for
+  // you (steady, medium); tap on the beat for more: within 0.08 s Perfect, within 0.16 s Good, else Early / Late for a little.
+  // Mashing (taps under 0.16 s apart) does nothing.
   s.tapT += dt;
-  if (pushEdge && s.mode === 'face') {
-    const bq = s.tapT > 1.6 ? 0.6 : s.tapT < 0.16 ? 0 : 0.85 * Math.exp(-(((s.tapT - SP.PUMP_HALF) / 0.3) ** 2));   // mashing does not pay
-    s.tapT = 0;
+  const beat0 = s.beatT; s.beatT += dt;
+  const onBeat = Math.floor(s.beatT / SP.PUMP_HALF) > Math.floor(beat0 / SP.PUMP_HALF);
+  if (s.mode === 'face') {
+    let bq = 0;
+    if (pushEdge) {
+      const ph = s.beatT % SP.PUMP_HALF, off = Math.min(ph, SP.PUMP_HALF - ph);
+      if (s.tapT < 0.16) s.tapRate = 'Too fast';
+      else if (off < 0.08) { bq = 0.95; s.tapRate = 'Perfect'; }
+      else if (off < 0.16) { bq = 0.72; s.tapRate = 'Good'; }
+      else { bq = 0.35; s.tapRate = ph < SP.PUMP_HALF / 2 ? 'Late' : 'Early'; }
+      s.tapT = 0; s.tapRateT = 0; s.held = 0;
+    } else if (inp.push && onBeat && s.tapT > 0.2) { s.held++; bq = 0.5; s.tapRate = 'Hold'; s.tapRateT = 0; }
     if (bq > pq) { pq = bq; s.pump.q = bq; s.pump.glow = 1; }
   }
+  s.tapRateT += dt;
   s.pumpOn = pq > 0.25 ? Math.min(1, s.pumpOn + 0.5) : Math.max(0, s.pumpOn - dt * 0.9);
   if (pq > 0 && s.mode === 'face') {
     s.pumpQ = pq;

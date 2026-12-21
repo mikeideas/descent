@@ -211,4 +211,22 @@ describe('skim', () => {
     expect(tap).toBeGreaterThan(none + 1.5);
     expect(stick).toBeGreaterThan(none + 1.5);
   });
+  it('holding PUMP pumps on every beat for you; tapping on the beat beats holding; off-beat taps give little', () => {
+    const ride = (mode: 'none' | 'hold' | 'beat' | 'off') => {
+      const s = onWave(); s.x = s.curlX + 14; s.V = 7; s.sx = 1.3; s.beatT = 0; let t = 0; const rates = new Set<string>();
+      for (let i = 0; i < 60 * 3; i++) { t += dt;
+        const wantTh = Math.max(-0.5, Math.min(0.5, -(s.sx - sTop(s.R) * 0.4) * 0.8)), x = Math.max(-1, Math.min(1, (s.th - wantTh) * 2.5 * 0.6));
+        const ph = (t + (mode === 'off' ? SP.PUMP_HALF / 2 : 0)) / SP.PUMP_HALF % 1;
+        const push = mode === 'hold' || ((mode === 'beat' || mode === 'off') && ph < 0.3);
+        stepSurfer(s, I({ left: { x, y: 0 }, right: { x, y: 0 }, push }), dt); if (s.tapRateT <= dt + 1e-9) rates.add(s.tapRate); }
+      return { V: s.V, rates };
+    };
+    const none = ride('none'), hold = ride('hold'), beat = ride('beat'), off = ride('off');
+    expect(hold.V).toBeGreaterThan(none.V + 1);
+    expect(beat.V).toBeGreaterThan(hold.V + 0.5);
+    expect(off.V).toBeLessThan(beat.V - 0.8);
+    expect(hold.rates.has('Hold')).toBe(true);
+    expect([...beat.rates].some((r) => /Perfect|Good/.test(r))).toBe(true);
+    expect([...off.rates].some((r) => /Early|Late/.test(r))).toBe(true);
+  });
 });

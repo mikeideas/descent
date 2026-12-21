@@ -118,5 +118,11 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
     if (pushBtn && push !== undefined && pushBtn.textContent !== push) { pushBtn.textContent = push; pushBtn.style.visibility = push ? 'visible' : 'hidden'; }
     if (brakeBtn && brake !== undefined && brakeBtn.textContent !== brake) brakeBtn.textContent = brake;
   };
-  return { read, touch, takeEdges, setLabels };
+  /** Pulse the push button (the skim PUMP beat): k 0..1, 1 = the beat. On a keyboard / pad there is nothing to pulse. */
+  const pulse = (k: number) => {
+    if (!pushBtn) return;
+    pushBtn.style.boxShadow = k > 0.01 ? `0 0 0 ${Math.round(3 + 9 * k)}px rgba(127,240,224,${(0.75 * k).toFixed(2)})` : '';
+    pushBtn.style.transform = k > 0.01 ? `scale(${(1 + 0.08 * k).toFixed(3)})` : '';
+  };
+  return { read, touch, takeEdges, setLabels, pulse };
 }
