@@ -142,7 +142,9 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
   const xs = new Float64Array(COLS);
   // sunlight through the water: the colour glows a little on its own, so the inside of the tube reads bright turquoise, not black
   const mat = waterMaterial(sunDir, photo);
-  const faceMesh = new THREE.Mesh(face.g, mat), backMesh = new THREE.Mesh(back.g, mat);
+  // the back of the wave shows only from the sea side: from inside the barrel it used to show through at the crest as a blue stripe
+  const backMat = waterMaterial(sunDir, photo); backMat.side = THREE.FrontSide;
+  const faceMesh = new THREE.Mesh(face.g, mat), backMesh = new THREE.Mesh(back.g, backMat);
   faceMesh.frustumCulled = false; backMesh.frustumCulled = false; faceMesh.receiveShadow = true;
   scene.add(faceMesh, backMesh);
 
