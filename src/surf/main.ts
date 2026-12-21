@@ -55,7 +55,7 @@ const pivot = new THREE.Group(); pivot.rotation.order = 'YXZ'; pivot.position.y 
 const boardMesh = makeSkimboard(); pivot.add(boardMesh);
 const looseBoard = makeSkimboard(); scene.add(looseBoard);   // the board when it is not under the feet: carried, dropped, washed off
 const rider = createRider(rig, pivot, { outfit: 'skim' });
-const input = createSkateInput({ push: 'RUN', brake: 'DROP', shoulder: false });
+const input = createSkateInput({ push: 'RUN', brake: 'DROP', shoulder: false, feet: true });
 const sound = createSound();
 
 const s = newSurfer(settings.goofy);
@@ -119,7 +119,8 @@ const paintMenu = () => {
   <div><b>Hydroplane sideways</b>: push the sticks apart sideways (${fr} stick ${fr}, ${bk} stick ${bk}), or toward each other for the other way. On the wave face the board lets go and runs down it fast; on flat water it scrubs speed. Hold it fully round with a wide stance for a 180 slide. Swing it back straight for a kick.</div>
   <div><b>Ride the wave</b>: the wave carries you. Its push is strongest in the pocket, about 7 m ahead of where it breaks and high on the face; the WAVE bar shows how hard it is driving you (teal = the sweet spot). Skim up onto the face there and it picks you up and throws you along. Drift out onto the shoulder and it lets you go.</div>
   <div><b>Pump</b>: <b>hold PUMP</b> and you pump on every beat for you. For more speed, <b>tap PUMP when it glows</b> (about twice a second): PERFECT and GOOD taps beat holding; mashing does nothing. Or swing the sticks left and right together, about two swings a second, in time (both thumbs together count most). Each good pump adds up to 13% speed, most when you are low on the face or heading down it (pumping while you climb is worth half). The PUMP bar lights and the phone buzzes on each one. PACE shows your speed against the wave: under 1.0x the curl is catching you. Pumping tops out at about 1.35x, so stall to sit back in the barrel.</div>
-  <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper.</div>
+  <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper. <b>Rail grab</b>: hold GRAB on the wave and your back hand grabs the rail: it holds you tight to the face (you slide less, turn sharper) and a barrel ridden holding it scores 40% more.</div>
+  <div><b>Carve for speed</b>: S-turns up and down the face pump too. Each turn at the bottom after a real drop presses speed out of the wave (CARVE PUMP); big turns can carry you out of the barrel and ahead of the wave. <b>Snake pump</b>: swing one stick and let the other follow a beat later, like your weight rolling from the front foot to the back: the best pump there is.</div>
   <div style="margin-bottom:14px"><b>Air</b>: pop = push the ${bk} stick <i>straight</i> down and let go (carving never pops). In the air, flick the ${fr} stick on its own for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the beach</button>`;
@@ -141,7 +142,7 @@ const motion = newMotion();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
 type View = 'behind' | 'wide';
 let view: View = localStorage.getItem('descent.surfview') === 'wide' ? 'wide' : 'behind';
-let lastSlide = false, pumpKick = 0, pumpSpray = 0;
+let lastSlide = false, pumpKick = 0, pumpSpray = 0, carveFlash = 99;
 
 function step(dt: number) {
   const gp = navigator.getGamepads?.().find((g) => g), st = !!gp?.buttons[9]?.pressed; if (st && !padStart) setMenu(!menuOpen); padStart = st;
@@ -166,6 +167,10 @@ function step(dt: number) {
   // a pump you can feel: the knees compress into it and spring back, a rush of water, and the view kicks wider (render)
   if (s.pump.glow === 1 && s.pump.q > 0.15 && s.mode === 'face') { motion.crouchV += 0.5 + 0.9 * s.pump.q; sound.whoosh(s.pump.q); pumpKick = Math.max(pumpKick, s.pump.q); pumpSpray = 6 + Math.round(10 * s.pump.q); try { navigator.vibrate?.(8 + Math.round(14 * s.pump.q)); } catch { /* no haptics */ } }
   stepMotion(motion, s, mev, dt);
+  if (s.railGrab) motion.crouch += (0.27 - motion.crouch) * Math.min(1, 6 * dt);   // low over the board, hand on the rail
+  // a carve pump at the bottom (or top) of a turn: a rush of water and a flash
+  if (s.carveT === 0) { sound.whoosh(0.8); pumpKick = Math.max(pumpKick, 0.8); pumpSpray = 12; carveFlash = 0; }
+  carveFlash += dt;
   const onBoard = s.mode === 'face' || s.mode === 'hop' || s.mode === 'launch';
   // water noise: the hiss of the board, louder in a slide or a hard carve
   sound.roll(s.bailT > 0 || !onBoard ? 0 : s.V * 0.55 + s.push * 0.6, Math.min(1, Math.abs(s.yawVel) * 0.25 + Math.abs(Math.sin(s.slideA)) * 0.8 + (s.stall ? 0.4 : 0) + s.push * 0.08), false);
@@ -280,6 +285,13 @@ function render() {
       { left: true, target: railL, pole: right.clone().multiplyScalar(-0.7).addScaledVector(fwd, -0.5).addScaledVector(up, -0.3) },
     ];
   }
+  if (s.railGrab && s.bailT <= 0) {
+    // the back hand on the wave-side rail (whichever rail sits higher on the face), just behind the middle
+    rig.updateMatrixWorld(true);
+    const ra = boardMesh.localToWorld(new THREE.Vector3(SKIM.W * 0.47, 0.01, 0.12)), rb = boardMesh.localToWorld(new THREE.Vector3(-SKIM.W * 0.47, 0.01, 0.12));
+    const rail = ra.y > rb.y ? ra : rb;
+    pose.hold = [{ left: s.goofy, target: rail, pole: up.clone().multiplyScalar(0.4).addScaledVector(right, s.goofy ? -0.6 : 0.6).addScaledVector(fwd, -0.4) }];
+  }
   rig.updateMatrixWorld(true);
   rider.update(pose);
   rider.setWind(-s.vx, -s.vy * 0.5, -s.vz);   // the air past you: the tee, the shorts and the hair stream back
@@ -363,17 +375,18 @@ function render() {
   // the PUMP beat: the button swells and glows on each beat while you are on the wave
   const beatPh = (s.beatT % SP.PUMP_HALF) / SP.PUMP_HALF, beatK = s.sx > 0 && !onFoot ? Math.max(0, 1 - Math.min(beatPh, 1 - beatPh) * 6) : 0;
   input.pulse(beatK);
-  rateEl.textContent = s.tapRate === 'Hold' ? 'AUTO PUMP' : s.tapRate.toUpperCase();
-  rateEl.style.opacity = s.tapRateT < 0.45 && !onFoot ? '1' : '0';
-  rateEl.style.color = s.tapRate === 'Perfect' ? '#7ff0e0' : s.tapRate === 'Good' || s.tapRate === 'Hold' ? '#ffffff' : '#ffb08a';
+  const snakeNow = s.pump.snake && s.pump.glow > 0.7, carveNow = carveFlash < 0.45;
+  rateEl.textContent = carveNow ? 'CARVE PUMP' : snakeNow ? 'SNAKE PUMP' : s.tapRate === 'Hold' ? 'AUTO PUMP' : s.tapRate.toUpperCase();
+  rateEl.style.opacity = (s.tapRateT < 0.45 || snakeNow || carveNow) && !onFoot ? '1' : '0';
+  rateEl.style.color = carveNow || snakeNow ? '#7ff0e0' : s.tapRate === 'Perfect' ? '#7ff0e0' : s.tapRate === 'Good' || s.tapRate === 'Hold' ? '#ffffff' : '#ffb08a';
   // the first few rides: say how to pump as you reach the wave
   const onFaceNow = s.mode === 'face' && s.sx > 0;
   if (onFaceNow && !wasOnFace && pumpTips < 4) { tipT = 0; pumpTips++; try { localStorage.setItem('descent.pumptips', String(pumpTips)); } catch { /* */ } }
   wasOnFace = onFaceNow; tipT += fdt;
-  pumpFill.style.width = `${Math.round(s.pump.glow * s.pump.q * 100)}%`;
+  pumpFill.style.width = `${Math.round(Math.min(1, s.pump.glow * s.pump.q) * 100)}%`;
   waveFill.style.width = `${Math.round(Math.min(1, s.push / (SP.THRUST * 0.85)) * 100)}%`;
   waveFill.style.background = s.push > SP.THRUST * 0.6 ? '#7ff0e0' : '#ffffff';
-  stanceEl.textContent = s.spread > 0.45 ? 'WIDE' : '';
+  stanceEl.textContent = s.railGrab ? 'RAIL GRAB' : s.spread > 0.45 ? 'WIDE' : '';
   // your speed against the wave's: under 1.0x the curl is catching you, over it you are pulling away
   const pace = s.V / Math.max(1, peelAt(s.curlX));
   paceEl.textContent = s.sx > 0 && !onFoot ? `PACE ${pace.toFixed(1)}x` : '';

@@ -5,7 +5,7 @@
 // edge, and faint streaks that run up the face (the water flowing up it) so the wave feels alive even when you hold still.
 // Spray: points thrown off the lip and out of the foam ball.
 import * as THREE from 'three/webgpu';
-import { vertexColor } from 'three/tsl';
+import { vertexColor, attribute, normalWorld, positionWorld, cameraPosition, time, faceDirection, vec3, float, pow, max, dot, reflect, normalize, mix, saturate, sin, cos, uniform } from 'three/tsl';
 import { radiusAt, spanAt, profilePoint, TAU, SHORE, SHEET, BEACH_SLOPE } from './wave';
 
 // columns: 1 m apart near the rider (30 m behind to 40 m ahead), 3 m apart further out where the fog softens it (60 m more
@@ -24,16 +24,17 @@ const noise1 = (x: number) => { const i = Math.floor(x), f = x - i, u = f * f * 
 
 function strip(cols: number, rows: number) {
   const g = new THREE.BufferGeometry();
-  const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3), nor = new Float32Array(cols * rows * 3);
+  const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3), nor = new Float32Array(cols * rows * 3), thin = new Float32Array(cols * rows);
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('aThin', new THREE.BufferAttribute(thin, 1));   // 0..1 how thin the water is here (the lip glows through)
   const idx: number[] = [];
   for (let i = 0; i < cols - 1; i++) for (let j = 0; j < rows - 1; j++) {
     const a = i * rows + j, b = (i + 1) * rows + j;
     idx.push(a, b, a + 1, b, b + 1, a + 1);
   }
   g.setIndex(idx);
-  return { g, pos, col, nor };
+  return { g, pos, col, nor, thin };
 }
 
 /** Normals straight from each column's profile (perpendicular to it in the cross-section), far cheaper than recomputing them
@@ -56,12 +57,12 @@ function columnXs(riderX: number, out: Float64Array) {
   for (let k = 0; k < FWD_N; k++) out[BACK_N + NEAR_B + NEAR_F + k] = f0 + k * FAR;
 }
 
-export function createWave(scene: THREE.Scene) {
+/** sunDir: toward the sun (world). */
+export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 1, 0.55).normalize()) {
   const face = strip(COLS, ROWS), back = strip(COLS, BROWS);
   const xs = new Float64Array(COLS);
   // sunlight through the water: the colour glows a little on its own, so the inside of the tube reads bright turquoise, not black
-  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide });
-  mat.emissiveNode = vertexColor().mul(0.3);
+  const mat = waterMaterial(sunDir);
   const faceMesh = new THREE.Mesh(face.g, mat), backMesh = new THREE.Mesh(back.g, mat);
   faceMesh.frustumCulled = false; backMesh.frustumCulled = false; faceMesh.receiveShadow = true;
   scene.add(faceMesh, backMesh);
@@ -142,6 +143,9 @@ export function createWave(scene: THREE.Scene) {
           if (broken) tmp.lerp(foam, Math.min(1, 0.35 + foamK * 0.65)).lerp(lipC, 0.12 * noise1(x + j));
         }
         face.col[o] = tmp.r; face.col[o + 1] = tmp.g; face.col[o + 2] = tmp.b;
+        // thin water: up the face it thins toward the crest; the thrown lip is thinnest leaving the crest, thicker as it falls
+        { const ang = j < FLAT ? 0 : Math.min((j - FLAT) / (FACE - 1) * SPAN_MAX, span);
+          face.thin[i * ROWS + j] = broken ? 0.1 : ang <= Math.PI ? Math.max(0, (ang / Math.PI - 0.55) / 0.45) : 1 - 0.55 * Math.min(1, (ang - Math.PI) / Math.max(0.3, span - Math.PI)); }
         lastZ = z; lastY = y;
         // the crest: half a turn round from the trough (straight over the barrel's axis); a broken column ends below it
         if (j === FLAT + Math.round((FACE - 1) * Math.min(1, Math.PI / SPAN_MAX, span / SPAN_MAX))) { topZ = z; topY = y; }
@@ -165,7 +169,7 @@ export function createWave(scene: THREE.Scene) {
         emit(x + Math.random(), 0.3 + Math.random() * R0, (Math.random() - 0.3) * R0 * 1.4, 2 + Math.random() * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.5 + Math.random() * 0.6);
       }
     }
-    face.g.attributes.position.needsUpdate = true; face.g.attributes.color.needsUpdate = true;
+    face.g.attributes.position.needsUpdate = true; face.g.attributes.color.needsUpdate = true; face.g.attributes.aThin.needsUpdate = true;
     back.g.attributes.position.needsUpdate = true; back.g.attributes.color.needsUpdate = true;
     face.g.attributes.normal.needsUpdate = true; back.g.attributes.normal.needsUpdate = true;
     sea.position.x = riderX;
@@ -218,4 +222,48 @@ export function createBeach(scene: THREE.Scene) {
       foamLine.position.set(ox, (edge - SHORE) * BEACH_SLOPE + 0.016, edge);
     },
   };
+}
+
+// ---- the water's look, per pixel (three.js TSL; formulas after three.js's MIT ocean examples and the open water shaders in
+// docs/SKIM-PHYSICS.md v0.31): Schlick Fresnel reflection of the sky, wind ripples that move up the face (analytic sine
+// normals: cheap on a phone), a sharp sun glint, and sunlight glowing through the thin lip (subsurface scatter) ----
+function waterMaterial(sunDir: THREE.Vector3) {
+  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.0, side: THREE.DoubleSide });
+  const L = uniform(sunDir.clone());
+  const P = positionWorld, V = normalize(cameraPosition.sub(P));
+  const N0 = normalize(normalWorld.mul(faceDirection));
+  // ripples: four travelling waves in 3D (so they run up the curved face too), wavelengths 0.7-3 m; their slopes tilt the normal
+  const waves: [number, number, number, number, number, number][] = [   // dir x, y, z, wavenumber k, speed, slope amplitude
+    [0.31, 0.77, -0.56, 2.7, 2.6, 0.05], [-0.62, 0.33, -0.71, 4.3, 3.3, 0.04], [0.87, 0.13, 0.47, 6.1, 3.9, 0.03],
+    [-0.23, 0.91, 0.35, 9.7, 5.2, 0.022], [0.55, -0.45, 0.7, 13.3, 6.1, 0.016], [-0.8, -0.2, -0.56, 17.9, 7.0, 0.012],
+  ];
+  // a slow patchiness over everything, so the ripples come and go in gusts instead of lining up into rings
+  const gust = sin(dot(P, vec3(0.13, 0.21, 0.17)).add(time.mul(0.35))).mul(0.5).add(sin(dot(P, vec3(-0.19, 0.08, 0.27)).sub(time.mul(0.22))).mul(0.5)).mul(0.5).add(0.6);
+  let g = vec3(0, 0, 0);
+  for (const [x, y, z, k, w, a] of waves) {
+    const d = vec3(x, y, z).normalize();
+    g = g.add(d.mul(cos(dot(P, d).mul(k).sub(time.mul(w)).add(sin(dot(P, d.yzx).mul(k * 0.37)).mul(1.3))).mul(a)));
+  }
+  g = g.mul(gust);
+  const fade = saturate(float(1).sub(P.sub(cameraPosition).length().sub(6).div(22)));   // ripples fade out by ~28 m (no rings, no sparkle)
+  const gT = g.sub(N0.mul(dot(g, N0))).mul(fade);
+  const N = normalize(N0.sub(gT));
+  const NdV = max(dot(N, V), 0);
+  const F = float(0.02).add(float(0.98).mul(pow(float(1).sub(NdV), 5))).min(0.85);   // Schlick, water F0 = 0.02, capped at grazing
+  // the sky (no envmap): horizon to zenith; reflections that point down see the darker sea
+  const R = reflect(V.negate(), N);
+  const sky = mix(vec3(0.66, 0.84, 0.91), vec3(0.32, 0.6, 0.82), pow(saturate(R.y), 0.45));
+  const seaRefl = vec3(0.05, 0.3, 0.38);
+  const refl = mix(seaRefl, sky, saturate(R.y.mul(4).add(0.6)));
+  const H = normalize(L.add(V));
+  const glint = pow(max(dot(N, H), 0), 420).mul(5).mul(fade.mul(0.7).add(0.3));
+  const thin = attribute('aThin', 'float');
+  const sss = pow(saturate(dot(V, normalize(L.add(N.mul(0.35))).negate())), 4).mul(thin).mul(1.6);
+  const body = vertexColor();
+  mat.colorNode = body.mul(float(1).sub(F));
+  mat.emissiveNode = body.mul(0.26).mul(float(1).sub(F))
+    .add(refl.mul(F))
+    .add(vec3(1.0, 0.97, 0.88).mul(glint))
+    .add(vec3(0.12, 0.68, 0.58).mul(sss).add(body.mul(thin.mul(0.18))));
+  return mat;
 }

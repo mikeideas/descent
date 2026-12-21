@@ -8,7 +8,10 @@ import type { SkateInput } from './sim';
 
 const SIZE = 140, KNOB = 60, R = 46; // px: ring, knob, full deflection
 
-export function createSkateInput(labels: { push?: string; brake?: string; shoulder?: boolean } = {}) {
+// a bare footprint (a right foot: big toe on the left, the inside); the left stick shows it mirrored
+const FOOT = (fill: string, mirror = false) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 62'><g fill='${fill}'${mirror ? " transform='translate(40,0) scale(-1,1)'" : ''}><path d='M21 60c-9 0-13-8-13-17 0-8 3-12 3-18 0-6 3-10 10-10s10 5 10 12c0 6-2 9-2 16 0 9-1 17-8 17z'/><circle cx='9.5' cy='10' r='4.4'/><circle cx='16' cy='6' r='3.5'/><circle cx='22' cy='4.6' r='3.1'/><circle cx='27.6' cy='5.8' r='2.8'/><circle cx='32.4' cy='9' r='2.5'/></g></svg>`)}")`;
+
+export function createSkateInput(labels: { push?: string; brake?: string; shoulder?: boolean; feet?: boolean } = {}) {
   const keys = new Set<string>();
   addEventListener('keydown', (e) => { keys.add(e.code); if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
   addEventListener('keyup', (e) => keys.delete(e.code));
@@ -32,6 +35,10 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
       const knob = css(document.createElement('div'),
         `position:absolute;left:${(SIZE - KNOB) / 2}px;top:${(SIZE - KNOB) / 2}px;width:${KNOB}px;height:${KNOB}px;border-radius:50%;` +
         'background:rgba(20,22,26,0.45);pointer-events:none');
+      if (labels.feet) {   // each stick is a foot: the knob is that foot's print (left stick = left foot)
+        knob.style.background = `${FOOT('rgba(255,255,255,0.92)', side === 'left')} center / 62% no-repeat, rgba(20,22,26,0.5)`;
+        knob.style.boxShadow = 'inset 0 0 0 2px rgba(255,255,255,0.5)';
+      }
       ring.appendChild(knob);
       const zone = css(document.createElement('div'),
         `position:fixed;${side}:0;top:0;width:50vw;height:100vh;touch-action:none;z-index:2;-webkit-user-select:none;user-select:none`);

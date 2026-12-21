@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newSurfer, stepSurfer, respawn, skimSticks, readPump, SP, type Surfer, type PumpState } from './sim';
+import { newSurfer, stepSurfer, respawn, skimSticks, readPump, newPump, SP, type Surfer, type PumpState } from './sim';
 import { sTop, barrelK, spanAt, profilePoint, facePoint, peelAt, SHORE, SHEET } from './wave';
 import type { SkateInput } from '../skate/sim';
 
@@ -118,7 +118,7 @@ describe('skim', () => {
     const lazy = deep(false), pumped = deep(true);
     expect(lazy.wipe).toMatch(/Caught|Closed/);
     expect(pumped.wipe).toBe('');
-    expect(pumped.deepT).toBeGreaterThan(8);
+    expect(pumped.deepT).toBeGreaterThan(4);   // pumping and carving also drive you forward out of the deep spot (stall to stay)
   });
   it('skimming up onto the face in the sweet spot the wave picks you up and throws you along', () => {
     const s = onWave(); s.x = s.curlX + 8; s.sx = -0.5; s.th = 0.6; s.V = 5;
@@ -128,7 +128,7 @@ describe('skim', () => {
   });
   it('the pump wants both feet in rhythm: one stick counts for about half, the wrong tempo for little', () => {
     const score = (both: boolean, half: number) => {
-      const p: PumpState = { clock: 0, c: 0, dir: 0, cur: 0, tCur: 0, ext: 0, tExt: 0, nMin: 0, nMax: 0, tMin: 0, tMax: 0, q: 0, glow: 0 };
+      const p: PumpState = newPump();
       let sum = 0;
       for (let t = 0; t < 6; t += dt) { const x = 0.9 * Math.sin(Math.PI * t / half); sum += readPump(p, { x, y: 0 }, { x: both ? x : 0, y: 0 }, dt); }
       return sum;
@@ -228,5 +228,42 @@ describe('skim', () => {
     expect(hold.rates.has('Hold')).toBe(true);
     expect([...beat.rates].some((r) => /Perfect|Good/.test(r))).toBe(true);
     expect([...off.rates].some((r) => /Early|Late/.test(r))).toBe(true);
+  });
+  it('carving up and down the face gains enough speed to take you out of the barrel and ahead of the wave', () => {
+    const ride = (carve: boolean) => {
+      const s = onWave(); s.x = s.curlX + 6; s.V = 9; s.sx = 1.2; let up = true;
+      for (let i = 0; i < 60 * 12 && !s.wipe; i++) {
+        const top = sTop(s.R); let want: number;
+        if (carve) { if (up && s.sx > top * 0.72) up = false; if (!up && s.sx < top * 0.15) up = true; want = up ? 0.55 : -0.55; }
+        else want = Math.max(-0.5, Math.min(0.5, -(s.sx - top * 0.45) * 0.8));
+        const x = Math.max(-1, Math.min(1, (s.th - want) * 2.5));
+        stepSurfer(s, I({ left: { x, y: 0 }, right: { x, y: 0 } }), dt);
+      }
+      return s;
+    };
+    const glide = ride(false), carve = ride(true);
+    expect(carve.wipe).toBe('');
+    expect(carve.d).toBeGreaterThan(glide.d + 5);
+    expect(carve.d).toBeGreaterThan(15);
+  });
+  it('the snake (one foot leading, the other following a beat later) is the best stick pump', () => {
+    const score = (lag: number) => { const p = newPump(); let sum = 0, snakes = 0;
+      for (let t = 0; t < 6; t += dt) { const n = 0.9 * Math.sin(Math.PI * t / SP.PUMP_HALF), tl = 0.9 * Math.sin(Math.PI * (t - lag) / SP.PUMP_HALF); const q = readPump(p, { x: n, y: 0 }, { x: tl, y: 0 }, dt); sum += q; if (q && p.snake) snakes++; }
+      return { sum, snakes }; };
+    const together = score(0), snake = score(0.14);
+    expect(snake.snakes).toBeGreaterThan(5);
+    expect(together.snakes).toBe(0);
+    expect(snake.sum).toBeGreaterThan(together.sum * 1.05);
+  });
+  it('a rail grab holds you tight to the face and a barrel ridden holding it scores more', () => {
+    const slide = (grab: boolean) => { const s = onWave(); s.x = s.curlX + 9; s.sx = 2.2; s.th = 0; s.V = 10; run(s, () => I({ grabR: grab }), 0.8); return s.sx; };
+    expect(slide(true)).toBeGreaterThan(slide(false) + 0.3);
+    const tube = (grab: boolean) => { const s = onWave(); s.x = s.curlX + 8; s.V = 10; s.sx = 1.3; let pts = 0;
+      for (let i = 0; i < 60 * 4; i++) { const want = Math.max(-0.5, Math.min(0.5, -(s.sx - sTop(s.R) * 0.4) * 0.8)), x = Math.max(-1, Math.min(1, (s.th - want) * 2.5 * 0.6));
+        stepSurfer(s, I({ left: { x, y: 0 }, right: { x, y: 0 }, grabR: grab }), dt); }
+      s.x = s.curlX + 40; stepSurfer(s, I(), dt); pts = s.score; return { pts, name: s.last?.name ?? '' }; };
+    const plain = tube(false), grabbed = tube(true);
+    expect(grabbed.name).toMatch(/Rail-grab/);
+    expect(grabbed.pts).toBeGreaterThan(plain.pts);
   });
 });

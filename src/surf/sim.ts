@@ -64,6 +64,12 @@ export const SP = {
   PUMP_PCT: 0.13,    // share of speed added by a perfect pump timed on the drop, in the pocket
   PUMP_DV: 0.5,      // m/s fixed part of a perfect pump
   PUMP_PACE: 1.35,   // x peel speed where pumping stops adding
+  // carving up and down the face is a pump too: each turn at the bottom after a real drop adds speed (the legs press through
+  // the bottom of the turn), the turn at the top a little (unweighting); this one runs to 1.5x the wave so S-turns can carry
+  // you out of the barrel and ahead of the wave
+  CARVE_PCT: 0.14,   // share of speed a full-height bottom turn adds
+  CARVE_PACE: 1.5,
+  RAIL_DRAG: 1.1,    // m/s^2 a rail grab drags (a little: it holds you, it does not stop you)
   PUMP_HALF: 0.42,   // s: the ideal time from one side to the other (about 1.2 full pumps a second)
   // the sideways hydroplane
   SLIDE_RATE: 6.5,   // rad/s the board swings round
@@ -75,8 +81,9 @@ export const SP = {
 };
 
 export type Mode = 'run' | 'drop' | 'face' | 'hop' | 'launch' | 'out';
-export interface PumpState { clock: number; c: number; dir: number; cur: number; tCur: number; ext: number; tExt: number; nMin: number; nMax: number; tMin: number; tMax: number; q: number; glow: number }
-const newPump = (): PumpState => ({ clock: 0, c: 0, dir: 0, cur: 0, tCur: 0, ext: 0, tExt: 0, nMin: 0, nMax: 0, tMin: 0, tMax: 0, q: 0, glow: 0 });
+export interface PumpState { clock: number; c: number; dir: number; cur: number; tCur: number; ext: number; tExt: number; nMin: number; nMax: number; tMin: number; tMax: number; q: number; glow: number;
+  nx: number; tx: number; nd: number; td: number; nRev: number; tRev: number; snake: boolean }
+export const newPump = (): PumpState => ({ clock: 0, c: 0, dir: 0, cur: 0, tCur: 0, ext: 0, tExt: 0, nMin: 0, nMax: 0, tMin: 0, tMax: 0, q: 0, glow: 0, nx: 0, tx: 0, nd: 0, td: 0, nRev: -9, tRev: -9, snake: false });
 
 export interface Surfer extends Skater {
   sx: number;        // cross-shore coordinate (m): + up the face, - toward the beach
@@ -101,6 +108,8 @@ export interface Surfer extends Skater {
   pumpOn: number;    // 0..1 how much you are in a pumping rhythm right now (decays without good swings)
   push: number;      // m/s^2 the wave is driving you forward right now (the HUD and the feel read it)
   tapT: number;      // seconds since the last PUMP button tap
+  carveSeg: number; carveHi: number; carveLo: number; carveT: number;   // carving up (+1) / down (-1) the face, its high and low points, time since a carve pump
+  railGrab: boolean; railT: number;   // a hand on the rail (GRAB held on the face), and how long of this barrel it was held
   beatT: number;     // the PUMP beat clock (the button pulses every PUMP_HALF s)
   tapRate: string; tapRateT: number; held: number;   // how the last tap landed (Perfect / Good / Early / Late / Hold) and when
   catchT: number;    // seconds since the wave picked you up (feedback), large when it has not
@@ -121,7 +130,7 @@ export function newSurfer(goofy = false): Surfer {
   const s = newSkater(goofy) as Surfer;
   Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
-    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99, tapT: 9, beatT: 0, tapRate: '', tapRateT: 99, held: 0,
+    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99, tapT: 9, carveSeg: 0, carveHi: 0, carveLo: 0, carveT: 99, railGrab: false, railT: 0, beatT: 0, tapRate: '', tapRateT: 99, held: 0,
     runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, gateN: false, gateT: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
   startRun(s, 0);
   return s;
@@ -214,6 +223,10 @@ export function readPump(p: PumpState, nose: Stick, tail: Stick, dt: number): nu
   const c = (nose.x + tail.x) / 2;
   p.clock += dt; p.glow = Math.max(0, p.glow - dt * 1.5);
   p.nMin = Math.min(p.nMin, nose.x); p.nMax = Math.max(p.nMax, nose.x); p.tMin = Math.min(p.tMin, tail.x); p.tMax = Math.max(p.tMax, tail.x);
+  // each foot's own turning points: the snake is one foot leading and the other following a beat later
+  const nd = Math.sign(nose.x - p.nx), td = Math.sign(tail.x - p.tx);
+  if (nd && p.nd && nd !== p.nd && Math.abs(nose.x) > 0.2) p.nRev = p.clock; if (nd) p.nd = nd; p.nx = nose.x;
+  if (td && p.td && td !== p.td && Math.abs(tail.x) > 0.2) p.tRev = p.clock; if (td) p.td = td; p.tx = tail.x;
   let q = 0;
   if (p.dir === 0) {
     if (Math.abs(c - p.c) > 1e-3) { p.dir = c > p.c ? 1 : -1; p.cur = c; p.tCur = p.clock; p.ext = p.c; p.tExt = p.clock; }
@@ -228,6 +241,11 @@ export function readPump(p: PumpState, nose: Stick, tail: Stick, dt: number): nu
       // gets a little over half (both together get it all); frantic shaking still does not pay
       const amp = clamp((swing - 0.35) / 0.85), rhythm = T < 0.2 ? 0 : Math.exp(-(((T - SP.PUMP_HALF) / 0.24) ** 2));
       q = amp * rhythm * (0.55 + 0.45 * bothK);
+      // the snake: both feet swung, one leading the other by 0.05-0.3 s (the way the weight really rolls rail to rail through
+      // the front foot then the back) is the best pump of all
+      const lag = Math.abs(p.nRev - p.tRev);
+      p.snake = bothK > 0.5 && lag > 0.05 && lag < 0.3;
+      if (p.snake) q = Math.min(1.25, q * 1.25 + 0.05);   // the snake can go past a plain perfect swing
       p.q = q; p.glow = 1;
     }
     p.ext = p.cur; p.tExt = p.tCur; p.dir = -p.dir; p.cur = c; p.tCur = p.clock;
@@ -316,7 +334,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   // ---- carving (the rails are the only fins: less bite sideways; a wide stance is steadier and a touch slower to turn) ----
   // the rails only grip so hard: above 8 m/s the turn rate eases off (turn rate = grip / speed), so a carve at speed is a long
   // drawn line, not a flick from the bottom to the lip
-  const grip = Math.min(1, (8 / Math.max(1, s.V)) ** 0.75);
+  const grip = Math.min(1, (8 / Math.max(1, s.V)) ** 0.75) * ((inp.grabL || inp.grabR) && s.sx > 0 ? 1.3 : 1);
   const turnAsk = -s.steer * SP.TURN * grip * (s.mode === 'face' ? 1 : 0) * (1 - 0.6 * side) * (1 - 0.2 * s.spread);
   s.yawVel += clamp(turnAsk - s.yawVel, -SP.TURN_ACC * dt, SP.TURN_ACC * dt);
   if (s.mode !== 'launch') s.th = wrap(s.th + s.yawVel * dt);
@@ -358,11 +376,14 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   const f = facePoint(s.sx, s.R);
   let a = -G * f.dyds * Math.sin(s.th);
   if (s.mode === 'face' && onFace) {
-    s.push = (SP.THRUST * pushK(s.d) * Math.sin(Math.min(f.incline + 0.25, Math.PI / 2)) + SP.BASE) * Math.max(0, Math.cos(s.th) * 0.6 + 0.4);
+    s.push = (SP.THRUST * pushK(s.d) * Math.sin(Math.min(f.incline + 0.25, Math.PI / 2)) + SP.BASE) * Math.max(0, Math.cos(s.th) * 0.3 + 0.7);
     a += s.push;
     a += SP.SLIDE_FALL * side * Math.sin(Math.min(f.incline, Math.PI / 2)) * (0.5 + 0.5 * pk);   // sideways on the face: it lets go and runs down
   }
   s.stall = inp.brake && s.mode === 'face'; s.braking = s.stall;
+  // rail grab: a hand on the wave-side rail holds you tight to the face (less slip, more bite) for a little drag
+  s.railGrab = (inp.grabL || inp.grabR) && s.mode === 'face' && onFace;
+  if (s.railGrab) a -= SP.RAIL_DRAG;
   if (s.stall) a -= SP.STALL;
   let fric = SP.FRICTION, drag = SP.DRAG * (1 - 0.12 * s.spread);
   if (!onFace) {
@@ -384,7 +405,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     s.x += s.V * Math.cos(s.th) * dt;
   } else {
     s.x += s.V * Math.cos(s.th) * dt;
-    const slip = onFace && s.mode === 'face' ? SP.LIFT * pk - SP.SLIP * (1 + 1.2 * side) * Math.sin(Math.min(f.incline, Math.PI / 2)) : 0;
+    const slip = onFace && s.mode === 'face' ? SP.LIFT * pk - SP.SLIP * (s.railGrab ? 0.45 : 1) * (1 + 1.2 * side) * Math.sin(Math.min(f.incline, Math.PI / 2)) : 0;
     s.sx += (s.V * Math.sin(s.th) + slip) * dt;
     // the slip down the face is a drop too: the height it loses becomes speed (it used to vanish, so every S-turn bled speed)
     if (slip < 0) { const drop = -SP.SLIP * (1 + 1.2 * side) * Math.sin(Math.min(f.incline, Math.PI / 2)) * dt; s.V += G * f.dyds * Math.min(-drop, -slip * dt) / Math.max(2, s.V); }
@@ -428,6 +449,22 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   s.grounded = s.mode === 'face';
   if (s.mode === 'launch') s.th = s.takeoff;
 
+  // ---- carving pumps: up and down the face, each bottom turn after a real drop presses speed out of the wave ----
+  s.carveT += dt;
+  if (s.mode === 'face' && s.sx > -2) {   // a bottom turn may dip just past the trough onto the flat
+    const sn = Math.sin(s.th), topS = sTop(s.R), pace = s.V / peelAt(s.curlX), taper = clamp((SP.CARVE_PACE - pace) / 0.4);
+    if (sn > 0.15 && s.carveSeg !== 1) {
+      const drop = s.carveHi - s.carveLo;   // the descent just finished (high point before it to the low point)
+      if (s.carveSeg === -1 && drop > topS * 0.18) { s.V *= 1 + SP.CARVE_PCT * clamp(drop / (topS * 0.5)) * taper; s.carveT = 0; }
+      s.carveSeg = 1; s.carveHi = s.sx;
+    } else if (sn < -0.15 && s.carveSeg !== -1) {
+      const climb = s.carveHi - s.carveLo;
+      if (s.carveSeg === 1 && climb > topS * 0.18) { s.V *= 1 + SP.CARVE_PCT * 0.4 * clamp(climb / (topS * 0.5)) * taper; s.carveT = 0; }
+      s.carveSeg = -1; s.carveLo = s.sx;
+    }
+    if (s.carveSeg === 1) s.carveHi = Math.max(s.carveHi, s.sx); else if (s.carveSeg === -1) s.carveLo = Math.min(s.carveLo, s.sx);
+  } else s.carveSeg = 0;
+
   // ---- the wave and the flats: caught, bogged, sunk, ridden in; the barrel; wraps, cutbacks ----
   if (s.mode === 'face') {
     s.surface = surfaceAt(s.sx);
@@ -439,14 +476,14 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
       rideOver(s, 'Rode it in'); place(s); return ev;
     }
     const inTube = on && bk > 0.6 && s.sx < top * 0.95 && s.d < 18;
-    if (inTube) { s.tubeT += dt; if (s.d < 4) s.deepT += dt; }
+    if (inTube) { s.tubeT += dt; if (s.d < 4) s.deepT += dt; if (s.railGrab) s.railT += dt; }
     else if (s.inTube && s.tubeT > 0) {
       if (s.tubeT >= SP.TUBE_MIN) {
-        const deep = s.deepT / s.tubeT, pts = Math.round(s.tubeT * 150 * (1 + deep));
+        const deep = s.deepT / s.tubeT, rail = s.railT / s.tubeT > 0.5, pts = Math.round(s.tubeT * 150 * (1 + deep) * (rail ? 1.4 : 1));
         s.tubes++; s.bestTube = Math.max(s.bestTube, s.tubeT); s.combo++;
-        award(s, `${deep > 0.4 ? 'Deep barrel' : 'Barrel'} ${s.tubeT.toFixed(1)} s`, pts);
+        award(s, `${rail ? 'Rail-grab ' : ''}${deep > 0.4 ? 'deep barrel' : 'barrel'} ${s.tubeT.toFixed(1)} s`.replace(/^./, (ch) => ch.toUpperCase()), pts);
       }
-      s.tubeT = 0; s.deepT = 0;
+      s.tubeT = 0; s.deepT = 0; s.railT = 0;
     }
     s.inTube = inTube;
     // wrap: up the face, then hard round and back down it (the skim move)

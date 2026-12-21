@@ -314,6 +314,8 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, o
         const fa = ua.clone().lerp(relax, Math.min(0.6, bend)).normalize();
         aimBone(arm.b, arm.c, fa);
       }
+      // a hand reaching for something (the skim rail grab) wins over the arm pose
+      if (p.hold) { root.updateMatrixWorld(true); for (const hd of p.hold) twoBone(hd.left ? arms.L : arms.R, hd.target, hd.pole); }
       // feet: board space -> world (the board's own frame unless the foot is off the deck)
       boardMesh.updateMatrixWorld(true);
       flat.copy(root.matrixWorld).multiply(new THREE.Matrix4().makeTranslation(0, boardMesh.position.y, 0));
