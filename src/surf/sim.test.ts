@@ -1,10 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { newSurfer, stepSurfer, SP, type Surfer } from './sim';
-import { sTop, barrelK, spanAt, profilePoint, facePoint } from './wave';
+import { newSurfer, stepSurfer, respawn, skimSticks, readPump, SP, type Surfer, type PumpState } from './sim';
+import { sTop, barrelK, spanAt, profilePoint, facePoint, peelAt, SHORE, SHEET } from './wave';
 import type { SkateInput } from '../skate/sim';
 
 const dt = 1 / 60;
 const I = (o: Partial<SkateInput> = {}): SkateInput => ({ left: { x: 0, y: 0 }, right: { x: 0, y: 0 }, turn: 0, push: false, brake: false, grabL: false, grabR: false, ...o });
+const onWave = () => { const s = newSurfer(); respawn(s, 0); return s; };
 const run = (s: Surfer, f: (s: Surfer) => SkateInput, sec: number) => { const ev = []; for (let i = 0; i < Math.round(sec / dt); i++) ev.push(...stepSurfer(s, f(s), dt)); return ev; };
 
 /** A simple surfer: hold a line in the barrel, mid face, at the pocket: pump when the curl gets close, stall when too far ahead. */
@@ -27,19 +28,20 @@ describe('the wave', () => {
 
 describe('surf sim', () => {
   it('a rider who holds the pocket stays in the barrel and scores it, and is never caught', () => {
-    const s = newSurfer();
+    const s = onWave();
     run(s, tubeRider, 30);
     expect(s.wipe).toBe('');
     expect(s.tubes + (s.tubeT > SP.TUBE_MIN ? 1 : 0)).toBeGreaterThan(0);
     expect(s.tubeT + s.bestTube).toBeGreaterThan(3);
   });
-  it('doing nothing at the bottom, the curl catches you', () => {
-    const s = newSurfer();
-    run(s, () => I({ brake: true }), 6);
-    expect(s.wipe).toMatch(/Caught inside|Closed out/);
+  it('stalling the whole time, the wave leaves you: caught, or off the face and stopped', () => {
+    const s = onWave();
+    let ended = '';
+    for (let i = 0; i < 60 * 6 && !ended; i++) { stepSurfer(s, I({ brake: true }), dt); ended = s.wipe || (s.mode === 'out' ? 'out' : ''); }
+    expect(ended).toMatch(/Caught inside|Closed out|Sank|out/);   // caught, or slid off the face and stopped on the flats
   });
   it('racing up the open face launches an air and you land it', () => {
-    const s = newSurfer(); s.x = s.curlX + 45; s.sx = 0.3; s.th = 0.9; s.V = 11;
+    const s = onWave(); s.x = s.curlX + 45; s.sx = 0.3; s.th = 0.9; s.V = 11;
     let launched = false;
     for (let i = 0; i < 240; i++) { stepSurfer(s, I(), dt); if (s.mode === 'launch') launched = true; }
     expect(launched).toBe(true);
@@ -47,12 +49,12 @@ describe('surf sim', () => {
     expect(s.last?.name).toMatch(/Air/);
   });
   it('steering up the face in the barrel puts you into the lip', () => {
-    const s = newSurfer(); s.x = s.curlX + 7; s.th = 1.0; s.V = 10;
+    const s = onWave(); s.x = s.curlX + 7; s.th = 1.0; s.V = 10;
     run(s, () => I({ turn: -1 }), 1.5);
     expect(s.wipe).toMatch(/lip|Caught|Closed/);
   });
   it('a pop on the face hops and lands; a flick in the hop is a flip trick', () => {
-    const s = newSurfer();
+    const s = onWave();
     const seq: SkateInput[] = [];
     for (let i = 0; i < 12; i++) seq.push(I({ right: { x: 0, y: 1 } }));   // back stick down: set up
     seq.push(I({ right: { x: 0, y: 0 } }));                                // release: pop
@@ -60,5 +62,86 @@ describe('surf sim', () => {
     let i = 0; const ev = run(s, () => seq[i++] ?? I(), 2);
     expect(ev.some((e) => e.kind === 'pop')).toBe(true);
     expect(ev.some((e) => e.kind === 'land' || e.kind === 'bail')).toBe(true);
+  });
+});
+
+/** Both sticks swung left and right together at the pump rhythm (plus a line-holding carve). */
+const pumpX = (t: number) => 0.9 * Math.sin(2 * Math.PI * t / (2 * SP.PUMP_HALF));
+/** Runs down the beach, drops on the wet sand, skims out diagonally and holds a line on the face; pumps with both sticks if asked. */
+const skimmer = (pump: boolean) => { let t = 0, dropped = false; return (s: Surfer): SkateInput => {
+  t += dt;
+  if (s.mode === 'run') { const go = -s.sx < SHORE + SHEET - 0.4; const i = I({ push: true, brake: go && !dropped }); dropped = go; return i; }
+  if (s.mode !== 'face') return I();
+  const wantS = sTop(s.R) * 0.4;
+  const wantTh = s.sx < -3 ? 0.8 : s.sx < 0.3 ? 0.45 : Math.max(-0.6, Math.min(0.6, -(s.sx - wantS) * 0.8));
+  const turn = Math.max(-1, Math.min(1, (s.th - wantTh) * 2.5));
+  const x = Math.max(-1, Math.min(1, turn * 0.5 + (pump && s.sx > 0 && s.V < peelAt(s.curlX) + 0.5 ? pumpX(t) : 0)));
+  return I({ left: { x, y: 0 }, right: { x, y: 0 }, brake: s.sx > 0 && s.d > 11 && s.V > peelAt(s.curlX) + 1 });
+}; };
+
+describe('skim', () => {
+  it('runs, drops cleanly on the wet sand, skims across the flats and reaches the wave at planing speed', () => {
+    const s = newSurfer(); const f = skimmer(false);
+    let drop = '', reached = 0;
+    for (let i = 0; i < 60 * 12 && !reached; i++) { stepSurfer(s, f(s), dt); if (s.last?.name.includes('drop')) drop = s.last.name; if (s.sx > 0 && s.mode === 'face') reached = s.V; }
+    expect(drop).toBe('Clean drop');
+    expect(reached).toBeGreaterThan(SP.PLANE_V + 1.5);
+  });
+  it('dropping the board on dry sand stops it dead: you eat sand', () => {
+    const s = newSurfer();
+    for (let i = 0; i < 60 * 2; i++) stepSurfer(s, I({ push: true }), dt);
+    stepSurfer(s, I({ push: true, brake: true }), dt);
+    for (let i = 0; i < 40; i++) stepSurfer(s, I(), dt);
+    expect(s.wipe).toMatch(/sand/);
+  });
+  it('running into the water without dropping ends the run', () => {
+    const s = newSurfer();
+    for (let i = 0; i < 60 * 9 && s.mode !== 'out'; i++) stepSurfer(s, I({ push: true }), dt);
+    expect(s.mode).toBe('out');
+  });
+  it('without pumping the barrel runs away from you; pumping with both sticks keeps you in it', () => {
+    const lone = newSurfer(), pumped = newSurfer(); const a = skimmer(false), b = skimmer(true);
+    let bestA = 0, bestB = 0;
+    for (let i = 0; i < 60 * 30; i++) {
+      stepSurfer(lone, a(lone), dt); stepSurfer(pumped, b(pumped), dt);
+      bestA = Math.max(bestA, lone.tubeT); bestB = Math.max(bestB, pumped.tubeT);
+    }
+    expect(bestB).toBeGreaterThan(8);
+    expect(bestB).toBeGreaterThan(bestA * 1.8);
+  });
+  it('the pump needs both feet in rhythm: one stick or the wrong tempo scores far less', () => {
+    const score = (both: boolean, half: number) => {
+      const p: PumpState = { clock: 0, c: 0, dir: 0, cur: 0, tCur: 0, ext: 0, tExt: 0, nMin: 0, nMax: 0, tMin: 0, tMax: 0, q: 0, glow: 0 };
+      let sum = 0;
+      for (let t = 0; t < 6; t += dt) { const x = 0.9 * Math.sin(Math.PI * t / half); sum += readPump(p, { x, y: 0 }, { x: both ? x : 0, y: 0 }, dt); }
+      return sum;
+    };
+    const good = score(true, SP.PUMP_HALF);
+    expect(good).toBeGreaterThan(5);
+    expect(score(false, SP.PUMP_HALF)).toBeLessThan(good * 0.4);
+    expect(score(true, 1.2)).toBeLessThan(good * 0.3);
+    expect(score(true, 0.12)).toBeLessThan(good * 0.3);
+  });
+  it('a wide stance (sticks apart up and down) never reads as a pop setup, and lets the board go fully sideways', () => {
+    const k = skimSticks({ x: -1, y: -1 }, { x: 1, y: 1 });   // front stick up-left, back stick down-right: wide and pushed apart
+    expect(k.spread).toBe(1); expect(k.slide).toBe(1);
+    expect(Math.abs(k.nose.y) + Math.abs(k.tail.y) + Math.abs(k.nose.x) + Math.abs(k.tail.x)).toBe(0);
+    const narrow = onWave(), wide = onWave();
+    const ev = [...run(narrow, () => I({ left: { x: -1, y: 0 }, right: { x: 1, y: 0 } }), 0.5), ...run(wide, () => I({ left: { x: -1, y: -1 }, right: { x: 1, y: 1 } }), 0.5)];
+    expect(ev.some((e) => e.kind === 'pop')).toBe(false);
+    expect(Math.abs(narrow.slideA)).toBeLessThan(SP.SLIDE_MAX + 0.01);
+    expect(Math.abs(wide.slideA)).toBeGreaterThan(1.4);
+  });
+  it('sideways on the wave face the board lets go and runs faster; sideways on flat water it scrubs speed', () => {
+    const face = (slide: boolean) => { const s = onWave(); s.x = s.curlX + 12; s.sx = 1.4; s.V = 7; run(s, () => I(slide ? { left: { x: -1, y: -1 }, right: { x: 1, y: 1 } } : {}), 0.6); return s.V; };
+    expect(face(true)).toBeGreaterThan(face(false));
+    const flat = (slide: boolean) => { const s = onWave(); s.x = s.curlX + 40; s.sx = -6; s.th = 0.6; s.V = 6; run(s, () => I(slide ? { left: { x: -1, y: -1 }, right: { x: 1, y: 1 } } : {}), 0.6); return s.V; };
+    expect(flat(true)).toBeLessThan(flat(false));
+  });
+  it('held fully round with a wide stance the board comes 180 and you ride on backwards', () => {
+    const s = onWave(); s.x = s.curlX + 14; s.sx = 1.2;
+    run(s, () => I({ left: { x: -1, y: -1 }, right: { x: 1, y: 1 } }), 1.2);
+    expect(s.fakie).toBe(true);
+    expect(s.score).toBeGreaterThan(0);
   });
 });

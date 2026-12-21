@@ -1,6 +1,7 @@
-// Descent: Endless Barrel. One wave-pool wave that peels forever; stay in the pocket, get barrelled, and throw the same
-// two-stick flick tricks as the skate game off the lip. ./sim.ts rides the wave at a fixed 60 Hz; this file draws the wave,
-// poses the rider on the board, follows with the camera and shows the scores.
+// Descent: Endless Barrel, a skimboarding game. Run down the beach with the board, drop it on the wet sand and step on, skim out
+// to one endless shorebreak barrel and ride it with the skate game's two sticks (each stick a foot). ./sim.ts rides at a fixed
+// 60 Hz; this file draws the wave and the beach, poses the rider (the rig's own run and jump clips on the beach), follows with
+// the camera (kept inside the tube and out of the water) and shows the scores.
 import * as THREE from 'three/webgpu';
 import { createLoop } from '../core/loop';
 import { settings, saveSettings, onSettings } from '../core/settings';
@@ -10,10 +11,10 @@ import { createSkateInput } from '../skate/input';
 import { newMotion, stepMotion, type MotionEvent } from '../skate/motion';
 import { createSound } from '../skate/sound';
 import type { SkateInput } from '../skate/sim';
-import { newSurfer, stepSurfer, respawn, SP } from './sim';
-import { createWave } from './waveMesh';
-import { makeSurfboard } from './surfboard';
-import { facePoint, sTop, barrelK, radiusAt } from './wave';
+import { newSurfer, stepSurfer, startRun, place, SP } from './sim';
+import { createWave, createBeach } from './waveMesh';
+import { makeSkimboard, SKIM } from './skimboard';
+import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY } from './wave';
 
 const renderer = new THREE.WebGPURenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -31,30 +32,27 @@ document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.prev
 const scene = new THREE.Scene();
 const SKY = 0xa9d6e8;
 scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 60, 260);
+scene.fog = new THREE.Fog(SKY, 70, 280);
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 800);
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
 scene.add(new THREE.HemisphereLight(0xe8f6ff, 0x2a6f80, 1.5));
 const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
-const SUN = new THREE.Vector3(0.35, 1, 0.55).normalize();   // behind the shore side, so the lip glows and the face is lit
+const SUN = new THREE.Vector3(0.35, 1, 0.55).normalize();   // over the beach, so the lip glows and the face is lit
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.5, far: 50 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
-// the pool's far edge: a pale sand beach and a low wall, so the endless wave has a horizon to run along
-const beach = new THREE.Mesh(new THREE.PlaneGeometry(1600, 40), new THREE.MeshStandardMaterial({ color: 0xe9dcc0, roughness: 0.95 }));
-beach.rotation.x = -Math.PI / 2; beach.position.set(0, 0.05, 95); scene.add(beach);
-const wall = new THREE.Mesh(new THREE.BoxGeometry(1600, 2.2, 1), new THREE.MeshStandardMaterial({ color: 0xd8cfc0, roughness: 0.9 }));
-wall.position.set(0, 1.1, 116); scene.add(wall);
 
 const wave = createWave(scene);
+const beach = createBeach(scene);
 
-// rig = the board's frame on the face (normal up, nose along the board); pivot = deck top, carries flip / shove-it / roll
+// rig = the board's frame (normal up, nose along the board); pivot = deck top, carries flip / shove-it / roll
 const rig = new THREE.Group(); scene.add(rig);
 const pivot = new THREE.Group(); pivot.rotation.order = 'YXZ'; pivot.position.y = DECK.TOP; rig.add(pivot);
-const boardMesh = makeSurfboard(); pivot.add(boardMesh);
+const boardMesh = makeSkimboard(); pivot.add(boardMesh);
+const looseBoard = makeSkimboard(); scene.add(looseBoard);   // the board when it is not under the feet: carried, dropped, washed off
 const rider = createRider(rig, pivot);
-const input = createSkateInput({ push: 'PUMP', brake: 'STALL', shoulder: false });
+const input = createSkateInput({ push: 'RUN', brake: 'DROP', shoulder: false });
 const sound = createSound();
 
 const s = newSurfer(settings.goofy);
@@ -70,32 +68,45 @@ const tubeEl = css(document.createElement('div'), 'position:fixed;left:0;right:0
   'font:900 22px system-ui;color:#eafffb;letter-spacing:.14em;text-shadow:0 2px 8px rgba(0,40,60,0.6);opacity:0;transition:opacity .2s');
 const stat = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);top:calc(14px + env(safe-area-inset-top));pointer-events:none;z-index:5;' +
   'font:700 12px ui-monospace,Menlo,monospace;color:#fff;opacity:.9;text-shadow:0 1px 3px rgba(0,30,50,0.6);white-space:nowrap');
-document.body.append(hud, tubeEl, stat);
+const hintEl = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);top:calc(72px + env(safe-area-inset-top));max-width:88vw;text-align:center;pointer-events:none;z-index:5;' +
+  'font:700 14px system-ui;color:#fff;text-shadow:0 1px 4px rgba(0,30,50,0.7);transition:opacity .3s');
+// the pump meter: lights on each swing, fuller for a better one; the stance and slide read-outs beside it
+const meter = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(150px + env(safe-area-inset-bottom));pointer-events:none;z-index:5;' +
+  'display:flex;gap:10px;align-items:center;font:800 11px system-ui;letter-spacing:.12em;color:#fff;text-shadow:0 1px 3px rgba(0,30,50,0.7)');
+const pumpBox = css(document.createElement('div'), 'display:flex;align-items:center;gap:6px');
+const pumpBar = css(document.createElement('div'), 'width:90px;height:8px;border-radius:4px;background:rgba(255,255,255,0.25);overflow:hidden');
+const pumpFill = css(document.createElement('div'), 'height:100%;width:0;background:#7ff0e0;border-radius:4px');
+pumpBar.appendChild(pumpFill); pumpBox.append('PUMP', pumpBar);
+const stanceEl = document.createElement('span'), slideEl = document.createElement('span');
+meter.append(stanceEl, pumpBox, slideEl);
+document.body.append(hud, tubeEl, stat, hintEl, meter);
 
 // ---- menu ----
 const menuBtn = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);top:calc(34px + env(safe-area-inset-top));padding:6px 12px;' +
   'border-radius:12px;z-index:6;background:rgba(255,255,255,0.35);border:1.5px solid rgba(255,255,255,0.7);font:800 11px system-ui;letter-spacing:.1em;color:#fff;cursor:pointer;touch-action:none');
 menuBtn.textContent = 'MENU';
 const panel = css(document.createElement('div'), 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:7;background:rgba(5,25,35,0.55);touch-action:none');
-const card = css(document.createElement('div'), 'width:min(460px,90vw);max-height:88vh;overflow:auto;padding:20px;border-radius:16px;background:#f2f5f4;color:#10222a;font:14px/1.5 system-ui');
+const card = css(document.createElement('div'), 'width:min(480px,92vw);max-height:88vh;overflow:auto;padding:20px;border-radius:16px;background:#f2f5f4;color:#10222a;font:14px/1.5 system-ui');
 panel.appendChild(card); document.body.append(menuBtn, panel);
 let menuOpen = false;
 const paintMenu = () => {
   const fr = settings.goofy ? 'right' : 'left', bk = settings.goofy ? 'left' : 'right';
-  const b = (on: boolean) => `flex:1;padding:11px 0;border-radius:10px;font:800 14px system-ui;border:1.5px solid #10222a;background:${on ? '#10222a' : 'transparent'};color:${on ? '#f2f5f4' : '#10222a'}`;
-  card.innerHTML = `<div style="font:800 18px system-ui;margin-bottom:4px">Endless Barrel</div>
-  <div style="opacity:.7;margin-bottom:12px">One wave that never ends. Stay just ahead of the curl and the lip pitches over you.</div>
+  const b = (on: boolean) => `flex:1;padding:11px 0;border-radius:10px;font:800 13px system-ui;border:1.5px solid #10222a;background:${on ? '#10222a' : 'transparent'};color:${on ? '#f2f5f4' : '#10222a'}`;
+  card.innerHTML = `<div style="font:800 18px system-ui;margin-bottom:4px">Endless Barrel: skim</div>
+  <div style="opacity:.7;margin-bottom:12px">Run down the beach, drop the board on the wet sand, skim out and get barrelled by a shorebreak that never ends.</div>
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STANCE</div>
-  <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular</button><button id="st-g" style="${b(settings.goofy)}">Goofy</button></div>
-  <div><b>Each stick is a foot</b>, like the skate game. ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot.</div>
-  <div><b>Carve</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, Q / E)'}. Toward the wave climbs the face, away drops down it.</div>
-  <div><b>Pump</b>: PUMP (pad A, Space) for speed when the curl is catching you. <b>Stall</b>: STALL (pad B, X) drags a hand in the face to slow down and sit deeper in the barrel.</div>
-  <div><b>Barrel</b>: ride the lower face just ahead of the curl, where the lip throws over. Deeper = more points. Climb into the lip and it takes you.</div>
-  <div><b>Air</b>: race up the open face out past the barrel and you fly off the top. Or pop like an ollie (${bk} stick down, let it snap back) for a bigger launch.</div>
-  <div><b>Tricks</b>: in the air, both sticks sideways spin; flick the ${fr} stick for a flip; GRAB (LB / RB) grabs. Land it facing down the wave.</div>
-  <div style="margin-bottom:14px"><b>Score</b>: barrels, snaps (up the face then hard back down), cutbacks (turn back toward the curl and round again), airs.</div>
+  <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular (left foot forward)</button><button id="st-g" style="${b(settings.goofy)}">Goofy (right foot forward)</button></div>
+  <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot.</div>
+  <div><b>Run</b>: hold RUN (pad A, Space), or step each stick up in turn. Both sticks sideways steers.</div>
+  <div><b>Drop</b>: on the dark wet sand, DROP (pad B, X), or pop (${bk} stick down, let it snap back). Dry sand stops the board dead; too late and you are wading.</div>
+  <div><b>Carve</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, Q / E)'}.</div>
+  <div><b>Wide stance</b>: sticks apart up and down (front foot up, back foot down). Steadier, and the board can go fully sideways.</div>
+  <div><b>Hydroplane sideways</b>: push the sticks apart sideways (${fr} stick ${fr}, ${bk} stick ${bk}), or toward each other for the other way. On the wave face the board lets go and runs down it fast; on flat water it scrubs speed. Hold it fully round with a wide stance for a 180 slide. Swing it back straight for a kick.</div>
+  <div><b>Pump</b>: swing <i>both</i> sticks left and right together, about one swing a second, in time. The PUMP bar lights on each swing; one stick alone barely counts. You need it to keep up with the barrel.</div>
+  <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper.</div>
+  <div style="margin-bottom:14px"><b>Air</b>: pop off the lip on the open face, flick the front stick for a flip, GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
-  <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the wave</button>`;
+  <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the beach</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#st-g')!.onclick = () => { saveSettings({ goofy: true }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#close')!.onclick = () => setMenu(false);
@@ -108,116 +119,191 @@ let padStart = false;
 
 // ---- test hooks ----
 let override: SkateInput | null = null, paused = false;
-(window as unknown as { __surf: unknown }).__surf = { s, SP, camera, set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
+(window as unknown as { __surf: unknown }).__surf = { s, SP, camera, scene, place: () => place(s), set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
 
 const motion = newMotion();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
 type View = 'behind' | 'wide';
 let view: View = localStorage.getItem('descent.surfview') === 'wide' ? 'wide' : 'behind';
+let lastSlide = false;
 
 function step(dt: number) {
   const gp = navigator.getGamepads?.().find((g) => g), st = !!gp?.buttons[9]?.pressed; if (st && !padStart) setMenu(!menuOpen); padStart = st;
   const e = input.takeEdges();
   if (e.view) { view = view === 'behind' ? 'wide' : 'behind'; try { localStorage.setItem('descent.surfview', view); } catch { /* */ } s.last = { name: view === 'wide' ? 'Wide view' : 'Behind view', points: 0, t: 0.4 }; }
   if (e.swap) saveSettings({ goofy: !settings.goofy });
-  if (e.respawn) respawn(s, s.curlX);
+  if (e.respawn) startRun(s, s.curlX);
   if (menuOpen || paused) return;
   const inp = override ?? input.read();
-  const wasGround = s.grounded, wasBail = s.bailT > 0;
+  const wasGround = s.grounded, wasBail = s.bailT > 0, wasMode = s.mode;
   const ev = stepSurfer(s, inp, dt);
   const mev: MotionEvent[] = [];
   for (const k of ev) {
     if (k.kind === 'pop') { mev.push({ kind: 'pop', power: k.power }); sound.pop(k.power * 0.5); }
     if (k.kind === 'land') { mev.push({ kind: 'land', vy: s.landVy, sketch: 0 }); sound.land(Math.abs(s.landVy) * 0.6); }
   }
+  if (wasMode === 'drop' && s.mode === 'face') { mev.push({ kind: 'land', vy: -1.6, sketch: 0 }); sound.land(0.7); }   // feet slap onto the board
   if (s.bailT > 0 && !wasBail) mev.push({ kind: 'bail' });
-  if (!wasGround && s.grounded && !ev.some((k) => k.kind === 'land' || k.kind === 'bail') && s.bailT <= 0) mev.push({ kind: 'land', vy: s.landVy, sketch: 0 });
+  if (!wasGround && s.grounded && !ev.some((k) => k.kind === 'land' || k.kind === 'bail') && s.bailT <= 0 && wasMode !== 'drop') mev.push({ kind: 'land', vy: s.landVy, sketch: 0 });
+  const sliding = Math.abs(s.slideA) > 0.6;
+  if (sliding && !lastSlide) sound.scrape(); lastSlide = sliding;
   stepMotion(motion, s, mev, dt);
-  // water noise: the rush of the board (the skate roll, lower and softer), the hiss of spray off the rail in a hard carve
-  sound.roll(s.bailT > 0 ? 0 : s.V * 0.55, Math.min(1, Math.abs(s.yawVel) * 0.25 + (s.stall ? 0.4 : 0)), false);
-  // feet: a wide surf stance, the back foot over the fins
+  const onBoard = s.mode === 'face' || s.mode === 'hop' || s.mode === 'launch';
+  // water noise: the hiss of the board, louder in a slide or a hard carve
+  sound.roll(s.bailT > 0 || !onBoard ? 0 : s.V * 0.55, Math.min(1, Math.abs(s.yawVel) * 0.25 + Math.abs(Math.sin(s.slideA)) * 0.8 + (s.stall ? 0.4 : 0)), false);
+  // feet on the traction pads: about shoulder width, spread wider with the sticks apart
   const t = s.tricks, free = !s.grounded && !t.caught;
   pose.goofy = s.goofy;
-  pose.front.set(t.last.nose.x * 0.03, 0, -0.22 + Math.min(0, t.last.nose.y) * 0.03);
-  pose.back.set(t.last.tail.x * 0.03, 0, 0.36 + Math.max(0, t.last.tail.y) * 0.02);
+  pose.front.set(t.last.nose.x * 0.03, 0, -0.12 - 0.13 * s.spread + Math.min(0, t.last.nose.y) * 0.03);
+  pose.back.set(t.last.tail.x * 0.03, 0, 0.34 + 0.08 * s.spread + Math.max(0, t.last.tail.y) * 0.02);
   if (free) { pose.front.y = 0.08; pose.back.y = 0.1; }
   pose.frontFree = pose.backFree = free;
-  pose.push = 0; pose.pushPhase = 0;   // pumping is the knees, not a foot off the board
+  pose.push = 0; pose.pushPhase = 0;
   pose.fakie = s.fakie; pose.bailT = s.bailT > 0 ? SP.WIPE_T - s.bailT : undefined;
+  pose.clip = s.mode === 'run' ? { name: s.V > 3.2 ? 'Sprint_Loop' : s.V > 0.4 ? 'Jog_Fwd_Loop' : 'Idle_Loop', phase: s.V > 0.4 ? s.runPhase : (performance.now() / 4000) % 1 }
+    : s.mode === 'drop' ? { name: 'Jump_Start', phase: Math.min(1, s.dropT / SP.DROP_T) * 0.9 }
+    : s.mode === 'out' ? { name: 'Idle_Loop', phase: Math.min(0.99, s.outT / 3) } : undefined;
+  const beachMode = s.mode === 'run' || s.mode === 'drop';
+  input.setLabels(beachMode ? 'RUN' : '', beachMode ? 'DROP' : 'STALL');
 }
 
 const fwd = new THREE.Vector3(), up = new THREE.Vector3(), right = new THREE.Vector3(), basis = new THREE.Matrix4(), q = new THREE.Quaternion();
-const camPos = new THREE.Vector3(-4, 2, 2), camLook = new THREE.Vector3();
+const camPos = new THREE.Vector3(0, 4, 40), camLook = new THREE.Vector3();
+const hp = new THREE.Vector3(), hq = new THREE.Quaternion();
 let lastFrame = performance.now(), clock = 0, railK = 0;
+
+/** Keep the camera out of the water: inside the tube's circle on the seaward side (and out of the curtain of a barrel's lip),
+ *  and above the surface over the flats and the beach. */
+function keepDry(c: THREE.Vector3) {
+  const d = c.x - s.curlX, R = radiusAt(c.x), bk = barrelK(d), broken = d < 0;
+  const dz = c.z, dy = c.y - R, dist = Math.hypot(dz, dy), inner = R - 0.3;
+  if (!broken && dist > inner) {
+    if (c.z < 0 && c.y < 2 * R + 0.3) { c.z = dz / dist * inner; c.y = R + dy / dist * inner; }
+    else if (c.z >= 0 && bk > 0.25 && spanAt(d) > 1.45 * Math.PI && dist < 1.75 * R && c.y > -0.2) {
+      // in the lip's curtain: go to whichever side of it is nearer
+      const k = dist - inner < 1.75 * R - dist ? inner : 1.75 * R; c.z = dz / dist * k; c.y = R + dy / dist * k;
+    }
+  }
+  if (c.z > 0) c.y = Math.max(c.y, shoreY(c.z) + 0.35);
+  else c.y = Math.max(c.y, 0.3);
+}
+
 function render() {
   const n = performance.now(), fdt = Math.max(1 / 240, Math.min(0.1, (n - lastFrame) / 1000)); lastFrame = n; clock += fdt;
   wave.update(s.x, s.curlX, clock, fdt);
-  // the board's frame: up = the face normal (or straight up in a launch), nose along the board's angle on the face
+  beach.update(s.x, clock);
   const R = s.R, top = sTop(R), f = facePoint(Math.min(s.sx, top), R);
   const sg = s.goofy ? -1 : 1, t = s.tricks;
-  if (s.mode === 'launch') {
+  const onFoot = s.mode === 'run' || s.mode === 'drop' || s.mode === 'out';
+  if (s.mode === 'launch' || onFoot) {
     up.set(0, 1, 0);
-    fwd.set(Math.cos(s.th) >= 0 ? 1 : -1, 0, 0);
+    fwd.set(Math.cos(s.th), 0, -Math.sin(s.th));
+    if (s.mode === 'launch') fwd.set(Math.cos(s.th) >= 0 ? 1 : -1, 0, 0);
   } else {
-    // the body stands between the face's normal and straight up (a surfer leans into a steep face, not out at right angles);
-    // the board stays flat on the face: the difference is drawn as rail on the pivot below
+    // the body stands between the surface's normal and straight up (leaning into a steep face); the board stays flat on the
+    // face: the difference is drawn as rail on the pivot below
     up.set(0, f.ny + 1.1, f.nz).normalize();
     fwd.set(Math.cos(s.th), Math.sin(s.th) * f.ty, Math.sin(s.th) * f.tz);
   }
-  // body spin in the air turns rider and board about the up axis
-  if (!s.grounded) fwd.applyAxisAngle(up, t.spin * sg);
-  if (s.fakie) fwd.negate();
+  if (!s.grounded && !onFoot) fwd.applyAxisAngle(up, t.spin * sg);
+  if (!onFoot) fwd.applyAxisAngle(up, s.slideA * sg);    // the sideways hydroplane: the board (and you on it) swing across the line
+  if (s.fakie && !onFoot) fwd.negate();
   right.crossVectors(fwd, up).normalize(); fwd.crossVectors(up, right).normalize();
   basis.makeBasis(right, up, fwd.clone().negate()); q.setFromRotationMatrix(basis);
-  rig.quaternion.slerp(q, s.grounded ? 1 - Math.exp(-25 * fdt) : 1 - Math.exp(-12 * fdt));
-  rig.position.set(s.x, s.y - 0.07, s.z).addScaledVector(up, -DECK.TOP + 0.04);   // the board floats with its rails just in the water
+  rig.quaternion.slerp(q, s.grounded || onFoot ? 1 - Math.exp(-25 * fdt) : 1 - Math.exp(-12 * fdt));
+  // the board planes on top of the water: its bottom just on the surface
+  const nrm = new THREE.Vector3(0, f.ny, f.nz);
+  if (onFoot) rig.position.set(s.x, s.y, s.z);
+  else rig.position.set(s.x, s.y, s.z).addScaledVector(s.mode === 'launch' ? up : nrm, SKIM.T + 0.012).addScaledVector(up, -DECK.TOP);
   let rail = 0;
-  if (s.mode !== 'launch') {   // roll from the body's up to the face normal, about the board's long axis
-    const n = new THREE.Vector3(0, f.ny, f.nz), fl = new THREE.Vector3().crossVectors(up, n);
-    rail = Math.asin(Math.max(-1, Math.min(1, fl.dot(fwd.clone().negate())))) * (s.fakie ? 1 : 1);
+  if (s.mode !== 'launch' && !onFoot) {   // roll from the body's up to the face normal, about the board's long axis
+    const fl = new THREE.Vector3().crossVectors(up, nrm);
+    rail = Math.asin(Math.max(-1, Math.min(1, fl.dot(fwd.clone().negate()))));
   }
   railK += (rail - railK) * Math.min(1, 20 * fdt);
   pivot.rotation.set(t.tweak.pitch * 0.5, sg * (t.shuv * Math.PI + t.tweak.shifty * 0.6), -s.lean + railK + sg * (t.flip * Math.PI * 2 + t.tweak.roll));
-  pivot.position.y = DECK.TOP + motion.tuck;
-  boardMesh.visible = s.bailT <= 0;
-  pose.lean = -s.lean * (s.grounded ? 1 : 0);
+  pivot.position.y = DECK.TOP + (onFoot ? 0 : motion.tuck);
+  boardMesh.visible = !onFoot && s.bailT <= 0;
+  // in a slide you sit back against it
+  pose.lean = -s.lean * (s.grounded ? 1 : 0) - Math.sin(s.slideA) * 0.25;
   rig.updateMatrixWorld(true);
   rider.update(pose);
   rider.clothStep(fdt);
-  sun.target.position.set(s.x, s.y, s.z); sun.position.set(s.x + SUN.x * 25, SUN.y * 25, s.z + SUN.z * 25);
-  // spray off the rail when carving hard or stalling
-  if (s.grounded && s.bailT <= 0 && (Math.abs(s.yawVel) > 1 || s.stall) && Math.random() < 0.9) {
-    for (let k = 0; k < 3; k++) wave.emit(s.x - 0.3, s.y + 0.05, s.z, -1 - Math.random() * 2, 1 + Math.random() * 2.5, (Math.random() - 0.5) * 2 + f.nz * 2, 0.5);
+  // the loose board: under the arm on the run, skimming ahead in the drop, lying by you when you step off, washed off in a wipeout
+  looseBoard.visible = onFoot || s.bailT > 0;
+  if (s.mode === 'run' && rider.handWorld(s.goofy, hp, hq)) {
+    // held against the side (goofy on the left, so the last step is the right foot), deck out, the top rail in the hand
+    const out = right.clone().multiplyScalar(s.goofy ? -1 : 1);
+    const zb = fwd.clone().negate(), yb = out, xb = new THREE.Vector3().crossVectors(yb, zb);
+    looseBoard.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xb, yb, zb));
+    looseBoard.position.copy(hp).addScaledVector(up, -SKIM.W / 2 + 0.04).addScaledVector(out, 0.05);
+  } else if (s.mode === 'drop' || s.mode === 'out' || s.bailT > 0) {
+    const bs = s.mode === 'drop' ? s.bS : s.sx, bf = facePoint(Math.min(bs, top), R);
+    const bx = s.mode === 'drop' ? s.bX : s.x + (s.mode === 'out' ? 0.5 : 1.5);
+    const bfwd = new THREE.Vector3(Math.cos(s.th), 0, -Math.sin(s.th)), bup = new THREE.Vector3(0, bf.ny, bf.nz);
+    const br = new THREE.Vector3().crossVectors(bfwd, bup).normalize(); bfwd.crossVectors(bup, br).normalize();
+    looseBoard.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(br, bup, bfwd.negate()));
+    looseBoard.position.set(bx, bf.y, bf.z).addScaledVector(bup, SKIM.T + 0.01);
+    if (s.mode === 'drop' && s.dropT < 0.12) looseBoard.position.addScaledVector(bup, (0.12 - s.dropT) * 3);   // coming down from the hip
   }
-  // ---- camera: behind the rider looking down the line (into the barrel), or wide from the channel ----
-  const dir = Math.cos(s.th) >= -0.2 || s.mode === 'launch' ? 1 : -1;
+  sun.target.position.set(s.x, s.y, s.z); sun.position.set(s.x + SUN.x * 25, s.y + SUN.y * 25, s.z + SUN.z * 25);
+  // spray: a fan off the rail in a slide or a hard carve, and the thin V wake on the flats
+  if (s.grounded && !onFoot && s.bailT <= 0 && s.V > 2) {
+    const side = Math.abs(Math.sin(s.slideA));
+    const tdir = new THREE.Vector3(Math.cos(s.th), Math.sin(s.th) * f.ty, Math.sin(s.th) * f.tz);
+    if (side > 0.35 || Math.abs(s.yawVel) > 1.2 || s.stall) {
+      for (let k = 0; k < 2 + Math.round(side * 5); k++) {
+        const sp = s.V * (0.4 + Math.random() * 0.5), lat = (Math.random() - 0.5) * 1.6;
+        wave.emit(s.x, s.y + 0.05, s.z, tdir.x * sp + lat * nrm.x, nrm.y * (1.5 + Math.random() * 2.5 * (0.5 + side)) + tdir.y * sp, tdir.z * sp + nrm.z * 2 + lat, 0.55);
+      }
+    }
+    if (s.sx < 0 && Math.random() < 0.7) wave.emit(s.x - tdir.x * 0.6, s.y + 0.02, s.z - tdir.z * 0.6, -tdir.x * 0.6 + (Math.random() - 0.5), 0.6 + Math.random() * 0.6, -tdir.z * 0.6 + (Math.random() - 0.5), 0.35);
+  }
+  if (s.mode === 'drop' && s.dropT < 0.05) for (let k = 0; k < 14; k++) wave.emit(s.bX, s.bY + 0.02, s.bZ, (Math.random() - 0.5) * 2, 0.5 + Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.4);
+  // ---- camera ----
   let want: THREE.Vector3, look: THREE.Vector3;
-  if (view === 'behind') {
+  const P = new THREE.Vector3(s.x, s.y, s.z);
+  const travel = new THREE.Vector3(Math.cos(s.th), 0, -Math.sin(s.th));
+  if (onFoot || (s.sx < 0 && s.mode !== 'launch')) {
+    // chasing from behind and above, looking at the wave you are running at; it turns to the down-the-line view at the face
+    const lineK = onFoot ? 0 : Math.max(0, Math.min(1, (s.sx + 5) / 5));
+    want = P.clone().addScaledVector(travel, -4.4).add(new THREE.Vector3(0, onFoot ? 2.3 : 1.7, 0));
+    look = P.clone().addScaledVector(travel, 6).add(new THREE.Vector3(0, 0.9, 0));
+    if (lineK > 0) {
+      want.lerp(new THREE.Vector3(s.x - 3.6, s.y + 0.9, s.z + 1.3), lineK);
+      look.lerp(new THREE.Vector3(s.x + 4, s.y + 0.55, s.z - 0.2), lineK);
+    }
+  } else if (view === 'behind') {
+    const dir = Math.cos(s.th) >= -0.2 || s.mode === 'launch' ? 1 : -1;
     want = new THREE.Vector3(s.x - dir * 3.6, s.y + 0.9, s.z + 1.3);
     look = new THREE.Vector3(s.x + dir * 4, s.y + 0.55, s.z - 0.2);
-    // inside a barrel keep the camera inside the tube (within 85% of the radius from its axis)
-    const cR = radiusAt(want.x), ck = barrelK(want.x - s.curlX);
-    if (ck > 0.4) {
-      const dz = want.z, dy = want.y - cR, dist = Math.hypot(dz, dy), lim = cR * 0.8;
-      if (dist > lim) { want.z = dz / dist * lim; want.y = cR + dy / dist * lim; }
-    }
   } else {
-    // from the channel, ahead and out toward the shore, looking back into the mouth of the tube
     want = new THREE.Vector3(s.x + 8.5, R * 0.7, R * 0.6);
     look = new THREE.Vector3(s.x, s.y + 0.7, s.z);
   }
+  keepDry(want);
+  if (s.mode === 'run' && s.V < 0.05) { camPos.copy(want); camLook.copy(look); }   // standing at the top: the camera is already behind you
   camPos.lerp(want, 1 - Math.exp(-6 * fdt));
+  keepDry(camPos);   // the eased position too, so the camera never cuts through the lip on its way round
   camLook.lerp(look, 1 - Math.exp(-9 * fdt));
   camera.position.copy(camPos); camera.lookAt(camLook);
   const fov = 72 + Math.min(10, Math.max(0, s.V - 8) * 1.2); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 3 * fdt); camera.updateProjectionMatrix(); }
   // ---- HUD ----
   const last = s.last;
-  if (last && last.t < 2.4) { trickEl.textContent = last.name; sub.textContent = last.points ? `+${last.points}` : s.bailT > 0 ? 'Back on the wave in a moment' : ''; hud.style.opacity = last.t < 2 ? '1' : '0'; }
+  if (last && last.t < 2.4) { trickEl.textContent = last.name; sub.textContent = last.points ? `+${last.points}` : s.bailT > 0 ? 'Back up the beach in a moment' : ''; hud.style.opacity = last.t < 2 ? '1' : '0'; }
   else hud.style.opacity = '0';
   tubeEl.style.opacity = s.inTube && s.tubeT > 0.3 ? '1' : '0';
   tubeEl.textContent = `IN THE BARREL ${s.tubeT.toFixed(1)}`;
-  const behind = s.d;
-  stat.textContent = `${(s.V * 3.6).toFixed(0)} km/h   ${s.score} pts   best barrel ${s.bestTube.toFixed(1)} s${/debug/.test(location.hash) ? `   d ${behind.toFixed(1)} s ${s.sx.toFixed(2)} th ${s.th.toFixed(2)} ${s.mode}` : ''}`;
+  const wetNow = s.mode === 'run' && s.surface === 'sheet';
+  hintEl.textContent = s.mode === 'run' ? (wetNow ? 'WET SAND: DROP NOW' : s.hint) : '';
+  hintEl.style.opacity = hintEl.textContent ? '1' : '0';
+  hintEl.style.color = wetNow ? '#7ff0e0' : '#fff';
+  meter.style.opacity = onFoot ? '0' : '1';
+  pumpFill.style.width = `${Math.round(s.pump.glow * s.pump.q * 100)}%`;
+  stanceEl.textContent = s.spread > 0.45 ? 'WIDE' : '';
+  slideEl.textContent = Math.abs(s.slideA) > 0.35 ? `SLIDE ${Math.round(Math.abs(s.slideA) * 57.3)}°` : '';
+  const dbg = /debug/.test(location.hash) ? `   ${s.mode} ${s.surface} d ${s.d.toFixed(1)} s ${s.sx.toFixed(2)} th ${s.th.toFixed(2)}` : '';
+  stat.textContent = `${(s.V * 3.6).toFixed(0)} km/h   ride ${s.rideScore}   best ${s.bestRide}   total ${s.score}   barrel ${s.bestTube.toFixed(1)} s${dbg}`;
   renderer.render(scene, camera);
 }
 

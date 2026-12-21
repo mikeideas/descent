@@ -40,10 +40,31 @@ export function profilePoint(a: number, R: number, span: number): [number, numbe
   return [r * Math.cos(a), R + r * Math.sin(a)];
 }
 
-/** The rider's spot on the face at arc s (m): [z, y], the face normal [nz, ny] (toward the barrel's axis) and the uphill
- *  tangent [tz, ty]. The lower face is a circle of radius R, so this is exact there. */
+// ---- the shore: a shorebreak, so the beach is right there ----
+// The cross-shore line is one coordinate s (m): s > 0 up the wave's face from the trough, s < 0 out over the flat water in front
+// of it toward the beach (z = -s), the waterline at s = -SHORE, then the beach rising up to where the run starts.
+export const SHORE = 12;          // m from the trough to the waterline: the flat water the board skims across to reach the wave
+export const SHEET = 3;           // m of wet sand above the waterline with a thin sheet of water over it (the swash)
+export const BEACH_SLOPE = 0.09;  // the beach rises about 5 degrees
+/** Height of the ground / water surface at distance z toward the shore (z > 0). */
+export const shoreY = (z: number) => (z <= SHORE ? 0 : (z - SHORE) * BEACH_SLOPE);
+/** What is under the board at s: 'face' (the wave), 'water' (the flats), 'sheet' (wet sand, a skin of water), 'sand' (dry beach). */
+export function surfaceAt(s: number): 'face' | 'water' | 'sheet' | 'sand' {
+  if (s >= 0) return 'face';
+  if (-s <= SHORE) return 'water';
+  if (-s <= SHORE + SHEET) return 'sheet';
+  return 'sand';
+}
+
+/** The rider's spot at arc s (m): [z, y], the surface normal [nz, ny] (on the face: toward the barrel's axis) and the tangent
+ *  toward +s [tz, ty], plus dy/ds (the slope gravity pulls along). The lower face is a circle of radius R, so this is exact there;
+ *  s < 0 is the flat water and the beach in front of the wave. */
 export function facePoint(s: number, R: number) {
+  if (s < 0) {
+    const z = -s, slope = z > SHORE ? BEACH_SLOPE : 0, n = Math.hypot(1, slope);
+    return { z, y: shoreY(z), nz: slope / n, ny: 1 / n, tz: -1 / n, ty: -slope / n, incline: 0, dyds: -slope };
+  }
   const a = -Math.PI / 2 - s / R;
   const c = Math.cos(a), sn = Math.sin(a);
-  return { z: R * c, y: R + R * sn, nz: -c, ny: -sn, tz: sn, ty: -c, incline: s / R };
+  return { z: R * c, y: R + R * sn, nz: -c, ny: -sn, tz: sn, ty: -c, incline: s / R, dyds: Math.sin(s / R) };
 }

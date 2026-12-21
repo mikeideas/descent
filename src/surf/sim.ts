@@ -1,96 +1,233 @@
-// The surf simulation: pure, deterministic, metres and seconds, fixed step. No rendering here.
-// The surfer rides the inside of the endless wave (./wave.ts) in face coordinates: x along the wave, s up the face from the
-// trough (arc length), th the board's angle on the face (0 = down the line along +x, + = up the face, pi = back toward the curl).
-// The same two-stick trick reader as the skate game (../skate/tricks.ts) does the pops, flicks, spins and grabs, so the
-// controls are the skate controls: both sticks sideways (or the triggers) carve, the back stick down then released pops,
-// flick the front stick for a flip, both sticks sideways in the air to spin, GRAB to grab. PUMP (the push button) pumps for
-// speed, STALL (the brake button) drags a hand in the face to slow down and sit deeper in the barrel.
-// The surfer is a Skater (../skate/sim.ts) with extra fields, so the skate body motion and rider pose run on it unchanged.
+// The skim simulation: pure, deterministic, metres and seconds, fixed step. No rendering here.
+// A ride: run down the beach with the board, drop it on the thin sheet of water at the waterline and step on, skim across the
+// flats to the endless wave, ride up its face and down the line in the barrel; wipe out or ride back in, and run again.
+// Everything happens on one cross-shore coordinate sx (./wave.ts): sx > 0 up the face from the trough, sx < 0 the flat water,
+// the wet sheet and the beach. x is along the wave, th the direction of travel (0 = down the line along +x, + = toward the wave /
+// up the face, pi = back toward the curl, - = toward the beach).
+// Numbers from the skim research (docs/SKIM-PHYSICS.md): run-on at a sprint (6-8 m/s), board dropped a stride ahead, one-step
+// mount, glide decel about 1.2 m/s^2 on a 6 mm film and about twice that in deeper water, planing lost under about 2 m/s.
+// Controls, on the skate game's two sticks (each stick is a foot):
+//   both sticks the same way sideways = carve (the rails are the fins on a skimboard)
+//   sticks apart up and down (one up, one down) = wider stance: steadier, and lets the board go fully sideways
+//   sticks apart sideways (pushed away from each other, or toward) = swing the board sideways and hydroplane on its flat bottom
+//   both sticks swung left and right together in a rhythm = pump (weight rail to rail, about 1.2 full pumps a second)
+//   back stick down then let it snap back = pop (on the beach: drop the board and step on); front stick flick = flip; GRAB grabs
+//   RUN (the push button) sprints on the beach; STALL (the brake button) drags the back hand; on the beach it is DROP
+// The rider is a Skater (../skate/sim.ts) with extra fields, so the skate body motion and rider pose run on it unchanged.
 import { newSkater, G, type Skater, type SkateInput } from '../skate/sim';
-import { stepTricks, stanceSticks, leanInput, startAir, type TrickEvent } from '../skate/tricks';
-import { radiusAt, peelAt, barrelK, pocketK, sTop, facePoint } from './wave';
+import { stepTricks, stanceSticks, leanInput, startAir, type TrickEvent, type TrickInput, type Stick } from '../skate/tricks';
+import { radiusAt, peelAt, barrelK, pocketK, sTop, facePoint, surfaceAt, SHORE, SHEET } from './wave';
 
 export const SP = {
+  // on the wave
   TURN: 2.7,         // rad/s carve rate at full input
   TURN_ACC: 14,      // rad/s^2
   THRUST: 3.4,       // m/s^2 the wave's push in the pocket on a vertical face
   BASE: 0.5,         // m/s^2 push anywhere on the face
   DRAG: 0.019,       // per metre, water drag (V^2)
-  FRICTION: 0.35,    // m/s^2
+  FRICTION: 0.35,    // m/s^2 on the wave
   LIFT: 0.9,         // m/s the face carries you up (the water flowing up it) in the pocket
   SLIP: 2.0,         // m/s the board slips down a steep face (x sin of the incline): with LIFT it trims you mid-face
-  PUMP: 5.0,         // m/s^2 while a pump drives (0.2..0.55 s of each 0.55 s pump)
-  PUMP_T: 0.55,
   STALL: 4.5,        // m/s^2 hand drag
-  POP_HOP: 2.6,      // m/s off the face for a pop (plus 0.8 for a full high pop)
+  POP_HOP: 2.6,      // m/s off the surface for a pop (plus 0.8 for a full high pop)
   LAUNCH: 0.72,      // share of the up-face speed kept as height when you leave the top
   BOG: 1.8,          // m/s: slower and the wave leaves you
   CAUGHT: -1.6,      // m behind the curl: the lip and the foam ball land on you
   WIPE_T: 1.6,
   TUBE_MIN: 0.4,     // s in the barrel to score it
+  // skimming the flats (research: ~1.2 m/s^2 on a thin film, about double in deeper water; sinks under ~2 m/s)
+  SHEET_FRIC: 0.9,   // m/s^2 on the wet sand sheet (a 6 mm film: the board barely touches)
+  FLAT_FRIC: 0.75,   // m/s^2 at the waterline, rising to FLAT_DEEP by the trough
+  FLAT_DEEP: 1.0,
+  FLAT_DRAG: 0.006,  // per metre: a planing flat bottom has little V^2 drag; its loss is mostly the friction above
+  DRAW: 2.4,         // m/s^2 the wave draws water off the flats toward it as it stands up (the backwash helps you out to it)
+  DRAW_W: 7,         // m: how far in front of the trough the draw reaches
+  SAND_FRIC: 8,      // dropped on dry sand: it just stops
+  PLANE_V: 2.0,      // m/s: slower on the flats and the board sinks and sticks
+  // the run and the drop
+  RUN_ACC: 3.0,      // m/s^2 sprinting
+  RUN_MAX: 7.4,      // m/s a fast sprint
+  STEP_DV: 0.7,      // m/s per alternate stick step (stick running), up to RUN_MAX
+  RUN_TURN: 1.3,     // rad/s
+  DROP_T: 0.36,      // s from throwing the board to standing on it (one-step drop)
+  DROP_AHEAD: 0.9,   // m the board lands ahead (about a stride)
+  STEP_KEEP: 0.93,   // share of run speed kept stepping on (a clean one-step mount)
+  // the two-stick pump
+  PUMP_DV: 0.85,     // m/s per clean swing at full quality, in the pocket
+  PUMP_HALF: 0.42,   // s: the ideal time from one side to the other (about 1.2 full pumps a second)
+  // the sideways hydroplane
+  SLIDE_RATE: 6.5,   // rad/s the board swings round
+  SLIDE_MAX: 0.95,   // rad (54 deg) sideways with a normal stance; a wide stance lets it go to 90 and round to 180
+  SLIDE_DRAG: 2.2,   // friction multiplier fully sideways on flat water (it scrubs speed, as the research says)
+  SLIDE_FALL: 2.6,   // m/s^2 extra speed fully sideways on the face: the board stops gripping and free-falls down it
+  SLIDE_KICK: 0.9,   // m/s when you swing it back straight (the release)
+  SPREAD_RATE: 7,
 };
 
+export type Mode = 'run' | 'drop' | 'face' | 'hop' | 'launch' | 'out';
+export interface PumpState { clock: number; c: number; dir: number; cur: number; tCur: number; ext: number; tExt: number; nMin: number; nMax: number; tMin: number; tMax: number; q: number; glow: number }
+const newPump = (): PumpState => ({ clock: 0, c: 0, dir: 0, cur: 0, tCur: 0, ext: 0, tExt: 0, nMin: 0, nMax: 0, tMin: 0, tMax: 0, q: 0, glow: 0 });
+
 export interface Surfer extends Skater {
-  sx: number;        // arc up the face (m)
-  th: number;        // board angle on the face (rad)
-  V: number;         // board speed (m/s)
+  sx: number;        // cross-shore coordinate (m): + up the face, - toward the beach
+  th: number;        // direction of travel (rad)
+  V: number;         // speed (m/s)
   curlX: number;     // where the wave is breaking (m along x)
-  mode: 'face' | 'hop' | 'launch';
-  h: number; vh: number;           // hop: height off the face along its normal, and its speed
+  mode: Mode;
+  h: number; vh: number;           // hop: height off the surface along its normal, and its speed
   ya: number; vya: number;         // launch: height over the top of the face, and its speed
-  R: number;         // barrel radius here
-  d: number;         // m ahead of the curl
+  R: number; d: number;            // barrel radius here; m ahead of the curl
   inTube: boolean; tubeT: number; deepT: number; bestTube: number; tubes: number;
-  pumpT: number; stall: boolean;
+  stall: boolean;
   snapArm: number; cutArm: boolean;
-  wipe: string;      // why the last wipeout happened
-  px: number; py: number; pz: number;   // last world position (velocity for the body motion)
+  wipe: string;
+  px: number; py: number; pz: number;
+  // skim
+  spread: number;    // 0..1 how wide the stance is
+  slideA: number;    // board angle off the direction of travel (rad)
+  slideHold: number; slide180: number; slideMax: number; slideT: number;
+  pump: PumpState;
+  pumpQ: number;     // 0..1 the last swing's quality (HUD)
+  runPhase: number;  // 0..1 through a stride (rider animation)
+  stepSide: number;  // the last stick step (-1 left, +1 right)
+  bS: number; bX: number; bV: number; bY: number; bZ: number;   // the dropped board, while it is not under the feet
+  dropT: number; dropSurf: 'face' | 'water' | 'sheet' | 'sand';   // where the board landed when you threw it
+  prevBrake: boolean;
+  outT: number;      // seconds since the ride ended
+  rideScore: number; bestRide: number;
+  hint: string;
+  surface: 'face' | 'water' | 'sheet' | 'sand';
 }
 
 export function newSurfer(goofy = false): Surfer {
   const s = newSkater(goofy) as Surfer;
-  Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'face', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
-    pumpT: 0, stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0 });
-  respawn(s, 0);
+  Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
+    stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
+    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0,
+    runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
+  startRun(s, 0);
   return s;
 }
 
-/** Back on the wave: a little ahead of the curl, mid face, at the wave's speed. */
+/** Where the run starts: this far up the beach from the trough (m). */
+export const RUN_START = SHORE + SHEET + 19;
+/** How far ahead of the curl the run starts: about how far it peels while you run and skim out, plus the open face you meet. */
+export const RUN_LEAD = 9.5 * 6.2 + 16;
+
+/** A new ride: standing up the beach with the board under your arm. */
+export function startRun(s: Surfer, curlX: number) {
+  s.curlX = curlX; s.x = curlX + RUN_LEAD; s.R = radiusAt(s.x); s.sx = -RUN_START; s.th = Math.PI / 2 - 0.42; s.V = 0;
+  resetRide(s); s.mode = 'run';
+  s.hint = 'Hold RUN. At the wet sand: DROP (or pop: back stick down, let go)';
+  place(s); s.px = s.x; s.py = s.y; s.pz = s.z; s.vx = s.vy = s.vz = 0;
+}
+
+/** Straight onto the wave (tests): mid face just ahead of the curl at the wave's speed. */
 export function respawn(s: Surfer, curlX: number) {
   s.curlX = curlX; s.x = curlX + 9; s.R = radiusAt(s.x); s.sx = sTop(s.R) * 0.45; s.th = 0.05; s.V = peelAt(curlX) + 0.5;
-  s.mode = 'face'; s.h = s.vh = s.ya = s.vya = 0; s.grounded = true; s.bailT = 0; s.fakie = false; s.lean = 0; s.yawVel = 0;
-  s.inTube = false; s.tubeT = 0; s.deepT = 0; s.pumpT = 0; s.snapArm = 0; s.cutArm = false;
+  resetRide(s); s.mode = 'face'; s.hint = '';
   place(s); s.px = s.x; s.py = s.y; s.pz = s.z; s.vx = s.V; s.vy = 0; s.vz = 0;
 }
 
+function resetRide(s: Surfer) {
+  s.h = s.vh = s.ya = s.vya = 0; s.grounded = true; s.bailT = 0; s.fakie = false; s.lean = 0; s.yawVel = 0;
+  s.inTube = false; s.tubeT = 0; s.deepT = 0; s.snapArm = 0; s.cutArm = false; s.combo = 0;
+  s.spread = 0; s.slideA = 0; s.slideHold = 0; s.slide180 = 0; s.slideMax = 0; s.slideT = 0; s.pumpQ = 0; s.pump = newPump();
+  s.dropT = 0; s.outT = 0; s.rideScore = 0; s.wipe = ''; s.stepSide = 0;
+  Object.assign(s.tricks, { phase: 'ride', caught: true, caughtL: true, caughtR: true, flip: 0, flipTarget: 0, shuv: 0, shuvTarget: 0, spin: 0, spinVel: 0 });
+}
+
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 
 function award(s: Surfer, name: string, points: number) {
-  s.score += points; s.last = { name, points, t: 0 };
+  s.score += points; s.rideScore += points; s.last = { name, points, t: 0 };
 }
 
 function wipeout(s: Surfer, why: string) {
   if (s.bailT > 0) return;
-  s.bailT = SP.WIPE_T; s.wipe = why; s.combo = 0; s.tubeT = 0; s.deepT = 0; s.inTube = false;
+  s.bailT = SP.WIPE_T; s.wipe = why; s.combo = 0; s.tubeT = 0; s.deepT = 0; s.inTube = false; s.slideA = 0; s.slide180 = 0;
   s.last = { name: why, points: 0, t: 0 };
+  s.bestRide = Math.max(s.bestRide, s.rideScore);
+}
+
+/** The ride is over without a wipeout (rode in, or ran out of water): step off, then back up the beach. */
+function rideOver(s: Surfer, why: string) {
+  if (s.mode === 'out') return;
+  s.mode = 'out'; s.outT = 0; s.grounded = true; s.slideA = 0; s.inTube = false;
+  s.bestRide = Math.max(s.bestRide, s.rideScore);
+  s.last = { name: s.rideScore > 0 ? `${why}: ${s.rideScore} pts` : why, points: 0, t: 0 };
+}
+
+/** The stance sticks, split into what the skim moves read and what the skate trick reader sees.
+ *  spread: sticks apart up and down (one up, one down); slide: sticks apart sideways (+ = tail stick toe side, nose stick heel
+ *  side: pushed away from each other). The trick reader gets the sticks with the spread and the slide taken out, so holding a
+ *  wide or sideways stance never reads as a pop or a flip setup. */
+export function skimSticks(nose: Stick, tail: Stick) {
+  const opY = Math.sign(nose.y) === -Math.sign(tail.y) ? Math.min(Math.abs(nose.y), Math.abs(tail.y)) : 0;
+  const opX = Math.sign(nose.x) === -Math.sign(tail.x) ? Math.min(Math.abs(nose.x), Math.abs(tail.x)) : 0;
+  const strip = (v: Stick) => ({ x: v.x - Math.sign(v.x) * opX, y: v.y - Math.sign(v.y) * opY });
+  return { spread: opY, slide: opX * Math.sign(tail.x), nose: strip(nose), tail: strip(tail) };
+}
+
+/** The pump reader: both sticks swung from side to side together. Each swing that reaches the far side and turns back scores a
+ *  quality from how far it went, how close its timing is to PUMP_HALF, and whether both feet swung (one stick alone barely
+ *  counts). Returns the quality of a swing that just finished, else 0. */
+export function readPump(p: PumpState, nose: Stick, tail: Stick, dt: number): number {
+  const c = (nose.x + tail.x) / 2;
+  p.clock += dt; p.glow = Math.max(0, p.glow - dt * 1.5);
+  p.nMin = Math.min(p.nMin, nose.x); p.nMax = Math.max(p.nMax, nose.x); p.tMin = Math.min(p.tMin, tail.x); p.tMax = Math.max(p.tMax, tail.x);
+  let q = 0;
+  if (p.dir === 0) {
+    if (Math.abs(c - p.c) > 1e-3) { p.dir = c > p.c ? 1 : -1; p.cur = c; p.tCur = p.clock; p.ext = p.c; p.tExt = p.clock; }
+  } else if (p.dir > 0 ? c >= p.cur : c <= p.cur) { p.cur = c; p.tCur = p.clock; }
+  else if (Math.abs(c - p.cur) > 0.12) {
+    // turned back from p.cur: the swing from p.ext to p.cur is done
+    const swing = Math.abs(p.cur - p.ext), T = p.tCur - p.tExt;
+    if (swing > 0.5 && T > 0.1 && T < 1.4 && Math.abs(p.cur) > 0.3 && Math.sign(p.cur) === p.dir) {
+      const swN = p.nMax - p.nMin, swT = p.tMax - p.tMin;
+      const bothK = clamp((Math.min(swN, swT) / Math.max(0.05, swN, swT) - 0.3) / 0.5);
+      const amp = clamp((swing - 0.5) / 1.0), rhythm = Math.exp(-(((T - SP.PUMP_HALF) / 0.16) ** 2));   // 0.26..0.58 s a swing still counts well; frantic shaking does not
+      q = amp * rhythm * (0.2 + 0.8 * bothK);
+      p.q = q; p.glow = 1;
+    }
+    p.ext = p.cur; p.tExt = p.tCur; p.dir = -p.dir; p.cur = c; p.tCur = p.clock;
+    p.nMin = p.nMax = nose.x; p.tMin = p.tMax = tail.x;
+  }
+  p.c = c;
+  return q;
 }
 
 /** One fixed step. Returns the trick events (pop, land, bail, grab). */
 export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[] {
-  const tin = { ...stanceSticks(inp.left, inp.right, inp.turn, s.goofy), grabL: s.goofy ? inp.grabR : inp.grabL, grabR: s.goofy ? inp.grabL : inp.grabR };
+  const raw = stanceSticks(inp.left, inp.right, inp.turn, s.goofy);
+  const sk = skimSticks(raw.nose, raw.tail);
+  const tin = { nose: sk.nose, tail: sk.tail, turn: raw.turn, grabL: s.goofy ? inp.grabR : inp.grabL, grabR: s.goofy ? inp.grabL : inp.grabR };
   const sg = s.goofy ? -1 : 1;
+  const brakeEdge = inp.brake && !s.prevBrake; s.prevBrake = inp.brake;
   s.curlX += peelAt(s.curlX) * dt;
   if (s.last) s.last.t += dt;
+  s.R = radiusAt(s.x); s.d = s.x - s.curlX;
+  s.surface = surfaceAt(s.sx);
+
   if (s.bailT > 0) {
     s.bailT -= dt;
-    s.x += peelAt(s.curlX) * 0.8 * dt;   // tumbling in the foam, carried along
-    if (s.bailT <= 0) respawn(s, s.curlX);
-    else { s.vx = s.vy = s.vz = 0; }
+    if (s.sx > -SHORE) s.x += peelAt(s.curlX) * 0.7 * dt;   // tumbling in the foam, carried along
+    if (s.bailT <= 0) startRun(s, s.curlX);
+    else s.vx = s.vy = s.vz = 0;
     return [];
   }
-  s.R = radiusAt(s.x); s.d = s.x - s.curlX;
+  if (s.mode === 'out') {   // stepped off: a moment to see the score, then back up the beach
+    s.outT += dt; s.V = Math.max(0, s.V - 6 * dt); s.x += s.V * Math.cos(s.th) * dt; s.sx += s.V * Math.sin(s.th) * dt;
+    if (s.outT > 1.8) startRun(s, s.curlX);
+    else place(s);
+    return [];
+  }
+  if (s.mode === 'run' || s.mode === 'drop') return stepRun(s, inp, tin, brakeEdge, dt);
+
   const top = sTop(s.R), bk = barrelK(s.d), pk = pocketK(s.d);
-  s.steer = leanInput(tin) * sg;            // + = right of travel; riding along +x that is down the face, toward the shore
+  const onFace = s.sx > 0;
+  s.steer = leanInput(tin) * sg;
   const ev = stepTricks(s.tricks, tin, s.mode === 'face', dt);
   for (const e of ev) if (e.kind === 'pop' && s.mode === 'face') {
     const up = s.V * Math.sin(s.th);
@@ -99,25 +236,71 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     s.grounded = false; s.airT = 0; s.takeoff = s.th;
   }
 
-  // ---- carving (on the face, and a little in a hop) ----
-  const turnAsk = -s.steer * SP.TURN * (s.mode === 'face' ? 1 : 0);
-  s.yawVel += Math.max(-SP.TURN_ACC * dt, Math.min(SP.TURN_ACC * dt, turnAsk - s.yawVel));
-  if (s.mode !== 'launch') s.th = wrap(s.th + s.yawVel * dt);
-  s.lean += ((s.mode === 'face' ? Math.max(-0.55, Math.min(0.55, -s.yawVel * 0.2)) : 0) - s.lean) * Math.min(1, 9 * dt);
+  // ---- stance: how wide (the sticks apart up and down) ----
+  s.spread += (sk.spread - s.spread) * Math.min(1, SP.SPREAD_RATE * dt);
 
-  // ---- speed: falling down the face, the wave's push, pumping, the hand drag, water drag ----
-  const incl = s.sx / s.R;
-  s.pushT = Math.max(0, s.pumpT - dt) ; s.pumpT = Math.max(0, s.pumpT - dt);
-  if (inp.push && s.pumpT <= 0 && s.mode === 'face') s.pumpT = SP.PUMP_T;
-  s.pushT = s.pumpT > 0 ? s.pumpT * (0.62 / SP.PUMP_T) : 0;   // the skate motion reads pushT on a 0.62 s stroke
-  s.stall = inp.brake && s.mode === 'face'; s.braking = s.stall;
-  let a = -G * Math.sin(Math.min(incl, Math.PI / 2)) * Math.sin(s.th);
+  // ---- the sideways hydroplane: sticks pushed apart sideways swing the board across its line ----
   if (s.mode === 'face') {
-    a += (SP.THRUST * pk * Math.sin(Math.min(incl + 0.25, Math.PI / 2)) + SP.BASE) * Math.max(0, Math.cos(s.th) * 0.6 + 0.4);
-    if (s.pumpT > 0.2 * SP.PUMP_T / 0.55 && s.pumpT < SP.PUMP_T) a += SP.PUMP * pk * 0.5 + SP.PUMP * 0.5;
-    if (s.stall) a -= SP.STALL;
+    const max = SP.SLIDE_MAX + (Math.PI / 2 - SP.SLIDE_MAX) * clamp(s.spread * 1.6);
+    if (s.slide180 === 0) {
+      const want = clamp(sk.slide * 1.15, -1, 1) * max;
+      s.slideA += clamp(want - s.slideA, -SP.SLIDE_RATE * dt, SP.SLIDE_RATE * dt);
+      // fully sideways with a wide stance and still pushing: it comes all the way round (a 180 slide), and you ride on backwards
+      s.slideHold = Math.abs(sk.slide) > 0.85 && Math.abs(s.slideA) > 1.35 && s.spread > 0.45 ? s.slideHold + dt : 0;
+      if (s.slideHold > 0.3) s.slide180 = Math.sign(s.slideA);
+    } else {
+      s.slideA += s.slide180 * SP.SLIDE_RATE * 0.8 * dt;
+      if (Math.abs(s.slideA) >= Math.PI) {
+        s.fakie = !s.fakie; s.slideA = 0; s.slide180 = 0; s.slideHold = 0; s.slideT = 0; s.slideMax = 0;
+        award(s, '180 Slide', Math.round(220 * (1 + 0.1 * Math.min(10, s.combo)))); s.combo++;
+      }
+    }
+    const sa = Math.abs(s.slideA);
+    if (sa > 0.6) { s.slideT += dt; s.slideMax = Math.max(s.slideMax, sa); }
+    else if (s.slideT > 0) {
+      // swung back straight: the release kick, and points for a real slide
+      if (s.slideT > 0.35 && s.slideMax > 0.9) {
+        s.V += SP.SLIDE_KICK * clamp(s.slideMax / 1.5);
+        award(s, onFace ? 'Face slide' : 'Power slide', Math.round((60 + 160 * Math.min(2, s.slideT)) * (onFace ? 1.5 : 1))); s.combo++;
+      }
+      s.slideT = 0; s.slideMax = 0;
+    }
+  } else if (s.slide180 === 0) s.slideA *= Math.max(0, 1 - 3 * dt);
+  const side = Math.abs(Math.sin(s.slideA));
+
+  // ---- carving (the rails are the only fins: less bite sideways; a wide stance is steadier and a touch slower to turn) ----
+  const turnAsk = -s.steer * SP.TURN * (s.mode === 'face' ? 1 : 0) * (1 - 0.6 * side) * (1 - 0.2 * s.spread);
+  s.yawVel += clamp(turnAsk - s.yawVel, -SP.TURN_ACC * dt, SP.TURN_ACC * dt);
+  if (s.mode !== 'launch') s.th = wrap(s.th + s.yawVel * dt);
+  s.lean += ((s.mode === 'face' ? clamp(-s.yawVel * 0.2, -0.55, 0.55) : 0) - s.lean) * Math.min(1, 9 * dt);
+
+  // ---- the pump: both feet swung rail to rail in a rhythm ----
+  const pq = readPump(s.pump, raw.nose, raw.tail, dt);
+  if (pq > 0 && s.mode === 'face') {
+    s.pumpQ = pq;
+    s.V += SP.PUMP_DV * pq * (onFace ? 0.45 + 0.55 * pk : 0.3) * (1 - 0.5 * side);
   }
-  a -= SP.DRAG * s.V * s.V + SP.FRICTION;
+
+  // ---- speed: the slope, the wave's push, friction and drag by what is under the board ----
+  const f = facePoint(s.sx, s.R);
+  let a = -G * f.dyds * Math.sin(s.th);
+  if (s.mode === 'face' && onFace) {
+    a += (SP.THRUST * pk * Math.sin(Math.min(f.incline + 0.25, Math.PI / 2)) + SP.BASE) * Math.max(0, Math.cos(s.th) * 0.6 + 0.4);
+    a += SP.SLIDE_FALL * side * Math.sin(Math.min(f.incline, Math.PI / 2)) * (0.5 + 0.5 * pk);   // sideways on the face: it lets go and runs down
+  }
+  s.stall = inp.brake && s.mode === 'face'; s.braking = s.stall;
+  if (s.stall) a -= SP.STALL;
+  let fric = SP.FRICTION, drag = SP.DRAG * (1 - 0.12 * s.spread);
+  if (!onFace) {
+    const z = -s.sx;
+    drag = SP.FLAT_DRAG;
+    if (z < SP.DRAW_W) a += SP.DRAW * (1 - z / SP.DRAW_W) * Math.sin(s.th);
+    fric = s.surface === 'sand' ? SP.SAND_FRIC : s.surface === 'sheet' ? SP.SHEET_FRIC : SP.FLAT_FRIC + (SP.FLAT_DEEP - SP.FLAT_FRIC) * clamp(1 - z / SHORE);
+    fric *= 1 + (SP.SLIDE_DRAG - 1) * side * side;
+    drag *= 1 + side;
+  } else drag *= 1 + 0.5 * side;
+  if (s.mode === 'face') a -= drag * s.V * s.V + fric;
+  else if (s.mode === 'hop') a -= drag * s.V * s.V;
   if (s.mode !== 'launch') s.V = Math.max(0, s.V + a * dt);
 
   // ---- move ----
@@ -126,9 +309,9 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     s.x += s.V * Math.cos(s.th) * dt;
   } else {
     s.x += s.V * Math.cos(s.th) * dt;
-    s.sx += (s.V * Math.sin(s.th) + (s.mode === 'face' ? SP.LIFT * pk - SP.SLIP * Math.sin(Math.min(incl, Math.PI / 2)) : 0)) * dt;
-    if (s.mode === 'hop') { s.h += s.vh * dt; s.vh -= G * Math.max(0.45, Math.cos(incl)) * dt; s.airT += dt; }
-    if (s.sx < 0) { s.sx = 0; if (s.th < 0 && s.th > -Math.PI) s.th *= 0.9; }   // the flat of the trough: the board levels out
+    const slip = onFace && s.mode === 'face' ? SP.LIFT * pk - SP.SLIP * (1 + 1.2 * side) * Math.sin(Math.min(f.incline, Math.PI / 2)) : 0;
+    s.sx += (s.V * Math.sin(s.th) + slip) * dt;
+    if (s.mode === 'hop') { s.h += s.vh * dt; s.vh -= G * Math.max(0.45, Math.cos(f.incline)) * dt; s.airT += dt; }
     if (s.sx > top) {
       const up = s.V * Math.sin(s.th);
       if (bk > 0.55) { if (up > 1 && s.mode === 'face') wipeout(s, 'Hit the lip'); s.sx = top; s.th = Math.min(s.th, 0); }
@@ -150,7 +333,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     if (lev.some((e) => e.kind === 'bail')) wipeout(s, 'Wiped out');
     else for (const e of lev) if (e.kind === 'land') {
       const half = Math.round(Math.abs(s.tricks.lastSpin) / Math.PI) % 2 === 1;
-      if (half) { s.fakie = !s.fakie; s.V *= 0.8; }   // landed fins first: ride it backwards (a reverse) or spin back
+      if (half) { s.fakie = !s.fakie; s.V *= 0.85; }   // a skimboard has no fins: land it backwards and ride on
       const name = e.name === 'Ollie' ? (fromLaunch ? 'Air' : 'Hop') : e.name;
       const pts = Math.round((fromLaunch ? e.points * 2 + 150 : e.points) * (1 + 0.1 * Math.min(10, s.combo)));
       if (name !== 'Hop') s.combo++;
@@ -158,13 +341,19 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     }
   }
   s.grounded = s.mode === 'face';
-  if (s.mode === 'launch') s.th = s.takeoff;   // the board keeps its line in the air; the body spin is drawn on top
+  if (s.mode === 'launch') s.th = s.takeoff;
 
-  // ---- the wave: the curl catching you, bogging, the barrel ----
+  // ---- the wave and the flats: caught, bogged, sunk, ridden in; the barrel; wraps, cutbacks ----
   if (s.mode === 'face') {
-    if (s.d < SP.CAUGHT) { wipeout(s, s.inTube ? 'Closed out' : 'Caught inside'); place(s); return ev; }
-    if (s.V < SP.BOG && s.d > 30) { wipeout(s, 'Bogged'); place(s); return ev; }
-    const inTube = bk > 0.6 && s.sx < top * 0.95 && s.d < 18;
+    s.surface = surfaceAt(s.sx);
+    const on = s.sx > 0;
+    if (s.d < SP.CAUGHT && s.sx > -4) { wipeout(s, s.inTube ? 'Closed out' : on ? 'Caught inside' : 'Washed by the foam'); place(s); return ev; }
+    if (on && s.V < SP.BOG && s.d > 30) { wipeout(s, 'Bogged'); place(s); return ev; }
+    if (!on && s.V < SP.PLANE_V) {
+      if (s.surface === 'water' && -s.sx < SHORE - 1.5) { wipeout(s, 'Sank'); place(s); return ev; }   // stopped in deep water: it sinks under you
+      rideOver(s, 'Rode it in'); place(s); return ev;
+    }
+    const inTube = on && bk > 0.6 && s.sx < top * 0.95 && s.d < 18;
     if (inTube) { s.tubeT += dt; if (s.d < 4) s.deepT += dt; }
     else if (s.inTube && s.tubeT > 0) {
       if (s.tubeT >= SP.TUBE_MIN) {
@@ -175,17 +364,70 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
       s.tubeT = 0; s.deepT = 0;
     }
     s.inTube = inTube;
-    // snap: up the face fast, then hard back down near the top
+    // wrap: up the face, then hard round and back down it (the skim move)
     const sn = Math.sin(s.th);
-    if (s.sx > top * 0.55 && sn > 0.35 && s.V > 5) s.snapArm = 0.8;
-    if (s.snapArm > 0) { s.snapArm -= dt; if (sn < -0.35) { s.snapArm = 0; award(s, 'Snap', 100); s.combo++; } }
-    // cutback: turn back toward the curl, then round onto the line again
+    if (on && s.sx > top * 0.4 && sn > 0.35 && s.V > 4) s.snapArm = 0.9;
+    if (s.snapArm > 0) { s.snapArm -= dt; if (sn < -0.35) { s.snapArm = 0; award(s, 'Wrap', Math.round(130 * (1 + 0.1 * Math.min(10, s.combo)))); s.combo++; } }
     const cs = Math.cos(s.th);
-    if (cs < -0.5 && s.V > 4) s.cutArm = true;
+    if (on && cs < -0.5 && s.V > 4) s.cutArm = true;
     if (s.cutArm && cs > 0.5) { s.cutArm = false; award(s, 'Cutback', 150); s.combo++; }
+    s.hint = '';
   }
   place(s);
   return ev;
+}
+
+/** The run down the beach and the drop: sprint with RUN (or step the sticks up one after the other), steer with both sticks,
+ *  then drop the board flat a stride ahead on the wet sand and step on. */
+function stepRun(s: Surfer, inp: SkateInput, tin: TrickInput, brakeEdge: boolean, dt: number): TrickEvent[] {
+  const sg = s.goofy ? -1 : 1;
+  const ev = stepTricks(s.tricks, tin, true, dt);
+  const f = facePoint(s.sx, s.R);
+  if (s.mode === 'run') {
+    // standing at the top, not yet off: the wave waits for you (the run's timing starts when you do)
+    if (s.V < 0.05 && s.sx <= -RUN_START + 0.01) s.curlX = s.x - RUN_LEAD;
+    const step = inp.left.y < -0.55 && inp.right.y > -0.3 ? -1 : inp.right.y < -0.55 && inp.left.y > -0.3 ? 1 : 0;
+    if (step && step !== s.stepSide) { s.stepSide = step; s.V = Math.min(SP.RUN_MAX, s.V + SP.STEP_DV * (s.V < 2 ? 1.6 : 1)); }
+    if (inp.push) s.V = Math.min(SP.RUN_MAX, s.V + SP.RUN_ACC * dt * Math.max(0.25, 1 - s.V / (SP.RUN_MAX * 1.3)) * 1.6);
+    else s.V = Math.max(0, s.V - 1.2 * dt);
+    s.V = Math.max(0, s.V - G * f.dyds * Math.sin(s.th) * dt * 0.25);   // the beach helps a little going down
+    const steer = leanInput(tin) * sg;
+    if (s.V > 0.3) s.th = clamp(s.th - steer * SP.RUN_TURN * dt, 0.18, Math.PI - 0.18);
+    s.runPhase = (s.runPhase + dt * (0.6 + s.V * 0.13)) % 1;
+    // into the water on foot: wading kills the run
+    if (s.surface === 'water') { s.V = Math.max(0, s.V - 9 * dt); if (-s.sx < SHORE - 2.5 || s.V < 0.5) { rideOver(s, 'Ran into the water'); place(s); return []; } }
+    const pop = ev.some((e) => e.kind === 'pop');
+    if ((pop || brakeEdge || inp.pushL) && s.V > 0.5) {
+      // the drop: the board goes down flat a stride ahead, a touch faster than you, and you step on
+      s.mode = 'drop'; s.dropT = 0;
+      s.bS = s.sx + SP.DROP_AHEAD * Math.sin(s.th); s.bX = s.x + SP.DROP_AHEAD * Math.cos(s.th); s.bV = s.V * 1.04; s.dropSurf = surfaceAt(s.bS);
+      Object.assign(s.tricks, { phase: 'ride', caught: true, caughtL: true, caughtR: true, flip: 0, flipTarget: 0, shuv: 0, shuvTarget: 0, spin: 0, spinVel: 0 });
+    }
+    s.x += s.V * Math.cos(s.th) * dt; s.sx += s.V * Math.sin(s.th) * dt;
+  } else {
+    s.dropT += dt;
+    const bsurf = surfaceAt(s.bS);
+    const bf = bsurf === 'sand' ? SP.SAND_FRIC : bsurf === 'sheet' ? SP.SHEET_FRIC : SP.FLAT_FRIC;
+    s.bV = Math.max(0, s.bV - bf * dt);
+    s.bX += s.bV * Math.cos(s.th) * dt; s.bS += s.bV * Math.sin(s.th) * dt;
+    // the last stride: you close the gap onto the board
+    const k = clamp(s.dropT / SP.DROP_T);
+    s.runPhase = (s.runPhase + dt * (0.6 + s.V * 0.13)) % 1;
+    const rx = s.x + s.V * Math.cos(s.th) * dt, rs = s.sx + s.V * Math.sin(s.th) * dt;
+    s.x = rx + (s.bX - rx) * k * k; s.sx = rs + (s.bS - rs) * k * k;
+    if (s.dropT >= SP.DROP_T) {
+      s.x = s.bX; s.sx = s.bS;
+      s.mode = 'face'; s.grounded = true; s.hint = '';
+      const ds = s.dropSurf;   // where it went down decides the drop: dry sand stops it dead, deep water drags it
+      if (ds === 'sand') { s.V = 0; wipeout(s, 'Ate sand: dropped it on dry sand'); place(s); return []; }
+      s.V = (s.V * 0.96 + s.bV * 0.04) * SP.STEP_KEEP * (ds === 'sheet' ? 1 : 0.88);
+      const pts = ds === 'sheet' ? 50 : 10;
+      s.last = { name: ds === 'sheet' ? 'Clean drop' : 'Late drop', points: pts, t: 0 }; s.score += pts; s.rideScore += pts;
+    }
+  }
+  s.surface = surfaceAt(s.sx);
+  place(s);
+  return [];
 }
 
 function launch(s: Surfer, vy: number) {
@@ -194,11 +436,12 @@ function launch(s: Surfer, vy: number) {
   if (s.tricks.phase === 'ride' || s.tricks.phase === 'setup') startAir(s.tricks);
 }
 
-/** World position and velocity from the face coordinates (for the camera, the rider and the body motion). */
+/** World position and velocity from the line coordinates (camera, rider, body motion); also the dropped board's spot. */
 export function place(s: Surfer) {
   const top = sTop(s.R), f = facePoint(Math.min(s.sx, top), s.R);
   if (s.mode === 'launch') { s.y = s.R + s.ya; s.z = -s.R + 0.15; }
   else { s.y = f.y + f.ny * s.h; s.z = f.z + f.nz * s.h; }
+  if (s.mode === 'drop') { const b = facePoint(s.bS, s.R); s.bY = b.y; s.bZ = b.z; }
   const dt = 1 / 60;
   s.vx = (s.x - s.px) / dt; s.vy = (s.y - s.py) / dt; s.vz = (s.z - s.pz) / dt;
   if (Math.abs(s.vx) > 40 || Math.abs(s.vy) > 40 || Math.abs(s.vz) > 40) s.vx = s.vy = s.vz = 0;

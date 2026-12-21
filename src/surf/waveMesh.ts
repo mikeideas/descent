@@ -6,14 +6,15 @@
 // Spray: points thrown off the lip and out of the foam ball.
 import * as THREE from 'three/webgpu';
 import { vertexColor } from 'three/tsl';
-import { radiusAt, spanAt, profilePoint, TAU } from './wave';
+import { radiusAt, spanAt, profilePoint, TAU, SHORE, SHEET, BEACH_SLOPE } from './wave';
 
 const COLS = 230, BACK = 50;          // columns (1 m apart), columns kept behind the rider
-const FLAT = 8, FACE = 64;           // rows: the flat in front of the trough, then the face and lip
+const FLAT = 10, FACE = 72;           // rows: the flat in front of the trough, then the face and lip
 const ROWS = FLAT + FACE;
-const BROWS = 10;                    // back of the wave
+const BROWS = 12;                    // back of the wave
+const SPAN_MAX = 1.9 * Math.PI;      // the widest the inside profile ever sweeps (spanAt just ahead of the curl)
 
-const deep = new THREE.Color(0x0e5d78), mid = new THREE.Color(0x1a9bb0), lipC = new THREE.Color(0x6fe3d8), foam = new THREE.Color(0xf2f7f5), flatC = new THREE.Color(0x166f88);
+const deep = new THREE.Color(0x0e5d78), mid = new THREE.Color(0x1a9bb0), lipC = new THREE.Color(0x58cfc6), foam = new THREE.Color(0xf2f7f5), flatC = new THREE.Color(0x166f88);
 const tmp = new THREE.Color();
 const hash = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 const noise1 = (x: number) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return hash(i) * (1 - u) + hash(i + 1) * u; };
@@ -35,14 +36,14 @@ export function createWave(scene: THREE.Scene) {
   const face = strip(COLS, ROWS), back = strip(COLS, BROWS);
   // sunlight through the water: the colour glows a little on its own, so the inside of the tube reads bright turquoise, not black
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide });
-  mat.emissiveNode = vertexColor().mul(0.45);
+  mat.emissiveNode = vertexColor().mul(0.4);
   const faceMesh = new THREE.Mesh(face.g, mat), backMesh = new THREE.Mesh(back.g, mat);
   faceMesh.frustumCulled = false; backMesh.frustumCulled = false; faceMesh.receiveShadow = true;
   scene.add(faceMesh, backMesh);
 
   // the flat sea in front (toward the shore) and behind
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(1200, 600), new THREE.MeshStandardMaterial({ color: 0x15708a, roughness: 0.22, metalness: 0.05 }));
-  sea.rotation.x = -Math.PI / 2; sea.position.set(0, -0.02, 0); scene.add(sea);
+  sea.rotation.x = -Math.PI / 2; sea.position.set(0, -0.35, -300); scene.add(sea);   // out behind the wave, below the back's foot so they never fight
 
   // spray off the lip and out of the foam ball
   const N = 900;
@@ -61,36 +62,40 @@ export function createWave(scene: THREE.Scene) {
     for (let i = 0; i < COLS; i++) {
       const x = x0 + i, d = x - curlX, R0 = radiusAt(x);
       const broken = d < 0;
-      // whitewater: a heap that slumps lower the further behind the curl it is
-      const R = broken ? R0 * (0.5 + 0.5 * Math.exp(d / 4)) : R0;
-      const span = spanAt(d);
+      // behind the curl the barrel closes into whitewater over a few metres (no hard seam at the curl): the lip comes down,
+      // the foam takes over, and further back the heap slumps lower and its foam runs in over the flats toward the beach
+      const foamK = broken ? Math.min(1, -d / 3.5) : 0;
+      const R = d < -1.5 ? R0 * (0.5 + 0.5 * Math.exp((d + 1.5) / 4)) : R0;
+      const span = broken ? spanAt(0.01) + (spanAt(-1) - spanAt(0.01)) * Math.min(1, -d / 5) : spanAt(d);
       let lastZ = 0, lastY = 0, topZ = 0, topY = 0;
       for (let j = 0; j < ROWS; j++) {
         let z: number, y: number, k: number;   // k: 0 = deep trough .. 1 = lip edge
         if (j < FLAT) {
           const u = j / (FLAT - 1);
-          z = 40 * (1 - u) ** 2 + R0 * 0.02; y = 0; k = 0;
-          // the foot of the face sucks up a little ahead of it
-          y = -0.15 * Math.exp(-z / 3) * (broken ? 0 : 1);
+          // the flat water from just under the beach's edge to the trough (the board skims this at y = 0)
+          z = (SHORE + 0.8) * (1 - u) ** 1.5; y = 0; k = 0;
         } else {
-          const u = (j - FLAT) / (FACE - 1), a = -Math.PI / 2 - u * span;
+          // every column uses the same angle per row (so neighbouring columns line up row for row, with no long stretched
+          // triangles where the span changes, as at the curl); rows past this column's span fold onto its lip edge
+          const u = (j - FLAT) / (FACE - 1), a = -Math.PI / 2 - Math.min(u * SPAN_MAX, span);
           [z, y] = profilePoint(a, R, span);
-          k = u;
+          k = Math.min(1, (u * SPAN_MAX) / span);
           if (broken) {   // lumpy foam
-            const n = noise1(x * 0.7 + t * 2.1 + j * 0.3) - 0.5;
-            z += n * 0.5; y += Math.abs(n) * 0.6 * Math.sin(u * Math.PI);
+            const n = (noise1(x * 0.7 + t * 2.1 + j * 0.3) - 0.5) * foamK;
+            z += n * 0.5; y += Math.abs(n) * 0.6 * Math.sin(Math.min(1, u * SPAN_MAX / span) * Math.PI);
           } else {
             // ripples running up the face
-            const w = 0.03 * Math.sin(u * 22 - t * 5 + x * 0.4) + 0.02 * Math.sin(x * 1.3 + t * 2);
+            const w = (0.018 * Math.sin(u * 22 - t * 5 + x * 0.4) + 0.01 * Math.sin(x * 1.3 + t * 2)) * Math.min(1, u * 6);
             z += w * -Math.cos(a); y += w * -Math.sin(a);
           }
         }
         const o = (i * ROWS + j) * 3;
         face.pos[o] = x; face.pos[o + 1] = y; face.pos[o + 2] = z;
         // colour
-        if (broken) tmp.copy(foam).lerp(lipC, 0.15 + 0.1 * noise1(x + j));
-        else if (j < FLAT) tmp.copy(flatC);
-        else {
+        if (j < FLAT) {
+          tmp.copy(flatC);
+          if (broken) tmp.lerp(foam, foamK * Math.max(0, Math.min(1, 1.4 - z / (2.5 - d * 0.35))) * (0.75 + 0.25 * noise1(x * 0.5 + z)));
+        } else {
           const streak = 1 + 0.07 * Math.sin((j - FLAT) * 0.9 - t * 7 + noise1(x * 0.35) * 6);
           if (k < 0.3) tmp.copy(deep).lerp(mid, k / 0.3);
           else if (k < 0.75) tmp.copy(mid).lerp(lipC, (k - 0.3) / 0.45);
@@ -99,16 +104,20 @@ export function createWave(scene: THREE.Scene) {
           const edge = Math.max(0, (k - 0.9) / 0.1);           // foam on the lip's edge
           const pitch = Math.max(0, 1 - d / 2.5) * Math.max(0, (k - 0.55) / 0.45);   // the lip about to land: white
           tmp.lerp(foam, Math.min(1, edge * 0.85 + pitch * 0.7));
+          if (broken) tmp.lerp(foam, Math.min(1, 0.35 + foamK * 0.65)).lerp(lipC, 0.12 * noise1(x + j));
         }
         face.col[o] = tmp.r; face.col[o + 1] = tmp.g; face.col[o + 2] = tmp.b;
         lastZ = z; lastY = y;
-        if (j === FLAT + Math.round((FACE - 1) * Math.min(1, (1.5 * Math.PI) / span))) { topZ = z; topY = y; }
+        // the crest: half a turn round from the trough (straight over the barrel's axis); a broken column ends below it
+        if (j === FLAT + Math.round((FACE - 1) * Math.min(1, Math.PI / SPAN_MAX, span / SPAN_MAX))) { topZ = z; topY = y; }
       }
       // back of the wave: from the top of the crest down behind it
       if (topY === 0) { topZ = lastZ; topY = lastY; }
       for (let j = 0; j < BROWS; j++) {
         const u = j / (BROWS - 1), o = (i * BROWS + j) * 3;
-        back.pos[o] = x; back.pos[o + 1] = topY * (1 - u) ** 1.6; back.pos[o + 2] = topZ - R0 * 0.3 - u * R0 * 3.2;
+        // out of the crest and down the back to the sea behind, always outside the face's circle (so it never shows inside the tube)
+        const sm = u * u * (3 - 2 * u);
+        back.pos[o] = x; back.pos[o + 1] = (topY + 0.36) * (1 - sm) - 0.36; back.pos[o + 2] = topZ - R0 * (0.12 * Math.min(1, u * 8) + 3.4 * u);
         tmp.copy(broken ? foam : mid).lerp(flatC, u); back.col[o] = tmp.r; back.col[o + 1] = tmp.g; back.col[o + 2] = tmp.b;
       }
       // spray: off the lip just ahead of the curl, and the foam ball exploding where it lands
@@ -133,4 +142,44 @@ export function createWave(scene: THREE.Scene) {
     sprayG.attributes.position.needsUpdate = true;
   }
   return { update, emit, TAU };
+}
+
+// ---- the beach: wet sand with a glassy film at the waterline, dry sand rising up to the dunes ----
+const BCOLS = 300, SROWS = 30, BSTEP = 2, BPERIOD = 40;
+export const BEACH_TOP = SHORE + 62;   // z where the dunes start
+export function createBeach(scene: THREE.Scene) {
+  const g = new THREE.BufferGeometry();
+  const pos = new Float32Array(BCOLS * SROWS * 3), col = new Float32Array(BCOLS * SROWS * 3), idx: number[] = [];
+  const dry = new THREE.Color(0xeadcbc), wet = new THREE.Color(0xa88f68), dune = new THREE.Color(0xd9c9a2), c = new THREE.Color();
+  const per = (x: number) => noise1(((x % BPERIOD) + BPERIOD) % BPERIOD * 0.5) * 0.5 + noise1((((x * 2.3) % BPERIOD) + BPERIOD) % BPERIOD) * 0.5;
+  for (let i = 0; i < BCOLS; i++) for (let j = 0; j < SROWS; j++) {
+    const x = (i - BCOLS / 2) * BSTEP, u = j / (SROWS - 1);
+    const z = SHORE - 3 + u ** 1.6 * (BEACH_TOP + 30 - SHORE + 3);
+    let y = (z - SHORE) * BEACH_SLOPE;                      // under the water too, so the shore line is a clean edge
+    if (z > BEACH_TOP) y += (1 - Math.cos(Math.min(1, (z - BEACH_TOP) / 18) * Math.PI)) * 2.4 * (0.7 + 0.6 * per(x + 7));   // dunes
+    const o = (i * SROWS + j) * 3; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
+    const n = per(x + z * 0.7);
+    if (z < SHORE + SHEET + 1.5) c.copy(wet).lerp(dry, Math.max(0, (z - SHORE - SHEET) / 1.5));
+    else if (z > BEACH_TOP) c.copy(dry).lerp(dune, Math.min(1, (z - BEACH_TOP) / 10));
+    else c.copy(dry);
+    c.multiplyScalar(0.94 + 0.1 * n); col.set([c.r, c.g, c.b], o);
+  }
+  for (let i = 0; i < BCOLS - 1; i++) for (let j = 0; j < SROWS - 1; j++) { const a = i * SROWS + j, b = (i + 1) * SROWS + j; idx.push(a, a + 1, b, b, a + 1, b + 1); }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+  const sand = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 }));
+  sand.receiveShadow = true; sand.frustumCulled = false; scene.add(sand);
+  // the swash: a thin glassy sheet over the wet sand whose edge runs up and back, with a line of foam at the top
+  const film = new THREE.Mesh(new THREE.PlaneGeometry(BCOLS * BSTEP, 1, 1, 1), new THREE.MeshPhysicalMaterial({ color: 0x7cc4cc, roughness: 0.02, metalness: 0.1, transparent: true, opacity: 0.32, clearcoat: 1, depthWrite: false }));
+  film.rotation.x = -Math.PI / 2 - Math.atan(BEACH_SLOPE); scene.add(film);
+  const foamLine = new THREE.Mesh(new THREE.PlaneGeometry(BCOLS * BSTEP, 0.35), new THREE.MeshStandardMaterial({ color: 0xf4f8f6, roughness: 0.8, transparent: true, opacity: 0.85, depthWrite: false }));
+  foamLine.rotation.x = film.rotation.x; scene.add(foamLine);
+  return {
+    update(riderX: number, t: number) {
+      const ox = Math.round(riderX / BPERIOD) * BPERIOD; sand.position.x = ox; film.position.x = ox; foamLine.position.x = ox;
+      const edge = SHORE + SHEET * (0.7 + 0.3 * Math.sin(t * 0.55)), z0 = SHORE - 0.5, len = edge - z0;
+      film.scale.y = len / Math.cos(Math.atan(BEACH_SLOPE));
+      film.position.set(ox, (z0 + len / 2 - SHORE) * BEACH_SLOPE + 0.012, z0 + len / 2);
+      foamLine.position.set(ox, (edge - SHORE) * BEACH_SLOPE + 0.016, edge);
+    },
+  };
 }

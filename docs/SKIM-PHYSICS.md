@@ -1,0 +1,50 @@
+# Skim physics (v0.26, Endless Barrel becomes a skimboarding game)
+
+What the skim mode is built on. Facts are from the research pass on 2026-12-20; values marked **derived** are estimates from standard planing equations (Savitsky), because no source measured them.
+
+## The ride
+Run down the beach with the board → drop it flat on the wet sand about a stride ahead → step on (one-step drop) → skim across the flats → ride up the face of the endless shorebreak barrel and down the line → wipe out or ride back in → run again.
+
+## Numbers in `src/surf/sim.ts` (SP)
+| What | Value | Source |
+|---|---|---|
+| Run-on speed | 7.4 m/s max sprint | riders step on at 90-100% of a sprint (huntingwaterfalls); 6-8 m/s is a recreational sprint (derived) |
+| Drop | board 0.9 m ahead, 0.36 s to stand on it, 93% of speed kept | one-step drop beats two steps and a hop (Reilly, Substack); about one stride ahead |
+| Wet sheet friction | 0.9 m/s^2 | about 1.0-1.5 m/s^2 on a 6 mm film (derived); ideal film is 1/4" (Victoria tips) |
+| Flats friction | 0.75 → 1.0 m/s^2 toward the wave | deeper water roughly doubles the drag (derived); trimmed so a clean drop reaches the wave at ~5 m/s |
+| Backwash draw | 2.4 m/s^2 within 7 m of the trough | the previous wave's backwash helps skimmers out (Victoria tips) |
+| Planing lost | under 2.0 m/s on the flats | thin-film planing threshold about half the deep-water 3.5-5 m/s (derived) |
+| Dry sand | 8 m/s^2: the board stops dead | |
+| Stance | front foot -0.12 m, back foot +0.34 m (about 0.46 m); wide adds 0.21 m | back foot "as far back as possible" on the tail (Victoria); shoulder width 45-55 cm (derived) |
+| Pump | 0.85 m/s per clean swing; ideal 0.42 s per swing (about 1.2 full pumps/s) | about 1-1.5 Hz, +3-5% speed per pump (derived) |
+| Sideways | flats: friction x up to 2.2 and drag x2 (scrubs speed); face: +2.6 m/s^2 falling down it; +0.9 m/s kick when you straighten | a yawed planing plate makes 3-5x the drag (NACA TN 4187); "when you turn the board, you lose speed" (Victoria) |
+
+## Honest about the slide
+Michael asked for the sideways hydroplane to go faster. Real physics says a sideways board scrubs speed. The game splits it: on flat water a slide slows you, as it really does. On the wave face, a board turned sideways stops gripping and drops down the face, which turns height into speed. Swinging it back straight gives a kick. So you go faster on the wave and slower on the flats, which matches what skimmers do: slide down the face, not across the flats.
+
+## Controls (each stick is a foot)
+- Both sticks the same way sideways: carve (the rails are the fins; a skimboard has none)
+- Sticks apart up and down (front foot up, back foot down; either way round counts): wide stance. Steadier, slightly slower to turn, less drag, and lets the board go fully sideways
+- Sticks apart sideways (pushed away from each other, or toward each other for the other way): swing the board sideways. Capped at 54 degrees with a normal stance and 90 with a wide one. Held fully round with a wide stance, it comes all the way to 180 and you ride on backwards (a 180 slide)
+- Both sticks swung left and right together in time: pump. Each swing that reaches the far side and turns back scores a quality from its size, its timing (0.42 s ideal, 0.26-0.58 s still good) and whether both sticks swung (one stick alone scores at most 20%). Without pumping the curl catches you after a few seconds in the barrel; pumping keeps you in it (tested)
+- The spread and the slide are taken out of the sticks before the skate trick reader sees them, so holding a wide or sideways stance never sets up a pop or a flip
+- Beach: RUN (or step each stick up in turn) sprints; DROP or a pop throws the board. Dry sand: "Ate sand". Too late: "Ran into the water"
+
+## Board (`src/surf/skimboard.ts`)
+1.333 m x 0.52 m (52.5" x 20.5"), 16 mm (5/8"), teardrop outline with a rounded pintail, 57 mm (2.25") of nose rocker, 3 mm of tail rocker, flat middle, thin soft rails, no fins. Carbon twill under a clear coat, a pearl centre panel with our own DESCENT wordmark and stripe. EVA traction: a front pad and a rear pad with an arch bar and a kicker. The dimensions match pro double-carbon boards (Exile Double Carbon Pro 53.1" x 20.25"; Exile guide rocker 2-2.5" nose, 1/8" tail). No brand graphics were copied.
+
+## Sources
+- huntingwaterfalls.com/how-to-skimboard
+- wrylyreilly.substack.com/p/barely-skimming-the-surface
+- ocean.victoriaskimboards.com/tips
+- exileskimboards.com/pages/board-buyers-guide
+- NACA TN 4187 (planing surfaces in yaw)
+- COMSOL paper: Barnett and Gutierrez-Miravete, skimboard hydrodynamics
+- en.wikipedia.org/wiki/Skimboarding
+
+## Rendering fixes in v0.26
+- The diagonal line across the screen: the back of the wave was drawn from the lip's far side (1.5 pi round the profile) instead of the crest (pi), so it cut through the inside of the tube. It now starts at the crest and stays outside the face's circle.
+- Every column uses the same angle per row, so neighbouring columns line up and no long stretched triangles form where the span changes.
+- The barrel closes into whitewater over 3.5-5 m behind the curl instead of switching in one column (that left a hard seam).
+- The camera is kept inside the tube's circle, out of the lip's curtain, and above the water and the sand.
+- The board planes on top of the water (ripples cut to 2 cm), and the old sea plane that fought the trough moved under and behind the wave.

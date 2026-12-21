@@ -28,6 +28,9 @@ export interface Pose {
   fakie?: boolean;
   push: number;      // 0..1 pushing: the back foot steps down beside the board
   pushPhase: number; // 0..1 through a push stroke
+  /** Play one of the rig's own CC0 clips instead of the board pose (the skim run up the beach: Sprint_Loop, Jump_Start ...):
+   *  phase 0..1 through it; the body faces the rider frame's nose (-z). */
+  clip?: { name: string; phase: number };
 }
 
 type Chain = { a: THREE.Object3D | null; b: THREE.Object3D | null; c: THREE.Object3D | null };
@@ -38,7 +41,10 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
   const model = new THREE.Group(); body.add(model);
   let ready = false;
   let mixer: THREE.AnimationMixer | null = null, roll: THREE.AnimationAction | null = null;
+  const clips = new Map<string, THREE.AnimationAction>();
+  let playing: THREE.AnimationAction | null = null;
   const rest = new Map<THREE.Object3D, THREE.Quaternion>();
+  const restPos = new Map<THREE.Object3D, THREE.Vector3>();
   const legs: { L: Chain; R: Chain } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
   const arms: { L: Chain; R: Chain } = { L: { a: null, b: null, c: null }, R: { a: null, b: null, c: null } };
   const toes: { L: THREE.Object3D | null; R: THREE.Object3D | null } = { L: null, R: null };
@@ -107,7 +113,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       m.material = mat; m.castShadow = true; m.frustumCulled = false;
     }
     scn.traverse((o) => {
-      const n = o.name; rest.set(o, o.quaternion.clone());
+      const n = o.name; rest.set(o, o.quaternion.clone()); restPos.set(o, o.position.clone());
       if (/DEF-(f_|thumb|palm)/i.test(n) && !/palm/i.test(n)) fingers.push(o);
       if (/thigh\.?L$/i.test(n)) legs.L.a = o; else if (/shin\.?L$/i.test(n)) legs.L.b = o; else if (/foot\.?L$/i.test(n)) legs.L.c = o;
       else if (/thigh\.?R$/i.test(n)) legs.R.a = o; else if (/shin\.?R$/i.test(n)) legs.R.b = o; else if (/foot\.?R$/i.test(n)) legs.R.c = o;
@@ -123,6 +129,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     mixer = new THREE.AnimationMixer(scn);
     const clip = gltf.animations.find((a) => a.name === 'Roll');
     if (clip) { roll = mixer.clipAction(clip); roll.setLoop(THREE.LoopOnce, 1); roll.clampWhenFinished = true; }
+    for (const a of gltf.animations) if (a.name !== 'Roll') { const ac = mixer.clipAction(a); ac.setLoop(THREE.LoopOnce, 1); ac.clampWhenFinished = true; clips.set(a.name, ac); }
     if (/debug/.test(location.hash)) console.log('bones', [spine1, spine3, neck, head, toes.L, legs.L.a, arms.L.a].map((o) => (o as THREE.Object3D | null)?.name).join(' | '));
     ready = !!(legs.L.a && legs.L.b && legs.L.c && legs.R.a && legs.R.b && legs.R.c);
     if (ready && spine3 && spine1 && !/noclothes/.test(location.hash)) buildClothes(teeCol(), pantsCol());
@@ -188,7 +195,16 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
         return;
       }
       if (roll) { roll.stop(); roll.enabled = false; }
+      if (p.clip && mixer && clips.has(p.clip.name)) {
+        const ac = clips.get(p.clip.name)!;
+        if (playing !== ac) { playing?.stop(); playing = ac; ac.reset(); ac.enabled = true; ac.setEffectiveWeight(1); ac.play(); }
+        body.quaternion.setFromAxisAngle(Y, Math.PI); body.position.set(0, 0, 0);
+        ac.time = Math.max(0, Math.min(ac.getClip().duration - 1e-3, p.clip.phase * ac.getClip().duration)); mixer.update(0);
+        return;
+      }
+      if (playing) { playing.stop(); playing.enabled = false; playing = null; }
       for (const [o, q] of rest) o.quaternion.copy(q);
+      for (const [o, v] of restPos) o.position.copy(v);
       for (const f of fingers) f.rotateX(/thumb/i.test(f.name) ? 0.15 : 0.3);   // relaxed, half-closed hands
       const sg = p.goofy ? -1 : 1;
       // side-on: regular faces +x (toe edge on the rider's right of the nose), goofy faces -x; opened 10 degrees toward the nose
@@ -259,6 +275,11 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       const fDir = new THREE.Vector3().copy(vF).applyAxisAngle(vU, sg * 0.35);
       aimFoot(front, frontToe, fDir, vU);
       aimFoot(back, backToe, new THREE.Vector3().copy(vF).applyAxisAngle(vU, -sg * 0.08), vU);
+    },
+    /** World transform of a hand (the board carried under the arm on the run). */
+    handWorld(left: boolean, pos: THREE.Vector3, quat: THREE.Quaternion) {
+      const h = left ? arms.L.c : arms.R.c; if (!h) return false;
+      h.getWorldPosition(pos); h.getWorldQuaternion(quat); return true;
     },
     /** World position of the head (first-person camera). */
     headWorld(out: THREE.Vector3) { if (head) (head as THREE.Object3D).getWorldPosition(out); else root.getWorldPosition(out).setY(1.6); return out; },

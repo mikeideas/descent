@@ -21,6 +21,7 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
     if (e.code === 'KeyP') edges.pin = true; if (e.code === 'Backspace') edges.respawn = true; });
   let padPrev: boolean[] = [];
   let pushHeld = false, brakeHeld = false, grabLHeld = false, grabRHeld = false;
+  let pushBtn: HTMLElement | null = null, brakeBtn: HTMLElement | null = null;
 
   if (touch) {
     const css = (el: HTMLElement, st: string) => { el.style.cssText = st; return el; };
@@ -58,7 +59,7 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
     };
     const sl = mkStick('left'), sr = mkStick('right');
     L = sl; Rr = sr;
-    const btn = (label: string, pos: string, w: number, h: number, onDown: () => void, onUp: () => void) => {
+    const btn = (label: string, pos: string, w: number, h: number, onDown: () => void, onUp: () => void): HTMLElement => {
       const b = css(document.createElement('div'),
         `position:fixed;${pos};width:${w}px;height:${h}px;border-radius:${h / 2}px;background:rgba(20,22,26,0.14);border:2px solid rgba(20,22,26,0.45);` +
         'touch-action:none;z-index:4;display:flex;align-items:center;justify-content:center;' +
@@ -67,13 +68,14 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
       b.addEventListener('pointerdown', (e) => { b.setPointerCapture(e.pointerId); b.style.background = 'rgba(20,22,26,0.4)'; onDown(); e.preventDefault(); e.stopPropagation(); });
       const off = () => { b.style.background = 'rgba(20,22,26,0.14)'; onUp(); };
       b.addEventListener('pointerup', off); b.addEventListener('pointercancel', off);
+      return b;
     };
     const top = 'calc(12px + env(safe-area-inset-top))';
     btn('GRAB', `left:calc(14px + env(safe-area-inset-left));top:${top}`, 84, 52, () => { grabLHeld = true; }, () => { grabLHeld = false; });
     btn('GRAB', `right:calc(14px + env(safe-area-inset-right));top:${top}`, 84, 52, () => { grabRHeld = true; }, () => { grabRHeld = false; });
     // push and brake sit in the middle, low, between the thumbs: slide a thumb over without lifting the other off its stick
-    btn(labels.push ?? 'PUSH', 'left:calc(50% - 96px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { pushHeld = true; }, () => { pushHeld = false; });
-    btn(labels.brake ?? 'BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
+    pushBtn = btn(labels.push ?? 'PUSH', 'left:calc(50% - 96px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { pushHeld = true; }, () => { pushHeld = false; });
+    brakeBtn = btn(labels.brake ?? 'BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
     btn('VIEW', 'left:calc(50% - 128px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.view = true; }, () => {});
     if (labels.shoulder !== false) btn('◀▶', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.shoulder = 2; }, () => {});
   }
@@ -111,5 +113,10 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
   };
   /** Button presses since the last call (camera view, shoulder, pin, respawn, stance swap). */
   const takeEdges = () => { const e = { ...edges }; edges.view = false; edges.shoulder = 0; edges.pin = false; edges.respawn = false; edges.swap = false; return e; };
-  return { read, touch, takeEdges };
+  /** Relabel the middle buttons (the skim game: RUN / DROP on the beach, STALL on the board). */
+  const setLabels = (push?: string, brake?: string) => {
+    if (pushBtn && push !== undefined && pushBtn.textContent !== push) { pushBtn.textContent = push; pushBtn.style.visibility = push ? 'visible' : 'hidden'; }
+    if (brakeBtn && brake !== undefined && brakeBtn.textContent !== brake) brakeBtn.textContent = brake;
+  };
+  return { read, touch, takeEdges, setLabels };
 }
