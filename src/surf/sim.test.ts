@@ -126,7 +126,7 @@ describe('skim', () => {
     expect(s.catchT).toBeLessThan(0.2);
     expect(s.V).toBeGreaterThan(6.2);
   });
-  it('the pump needs both feet in rhythm: one stick or the wrong tempo scores far less', () => {
+  it('the pump wants both feet in rhythm: one stick counts for about half, the wrong tempo for little', () => {
     const score = (both: boolean, half: number) => {
       const p: PumpState = { clock: 0, c: 0, dir: 0, cur: 0, tCur: 0, ext: 0, tExt: 0, nMin: 0, nMax: 0, tMin: 0, tMax: 0, q: 0, glow: 0 };
       let sum = 0;
@@ -135,9 +135,11 @@ describe('skim', () => {
     };
     const good = score(true, SP.PUMP_HALF);
     expect(good).toBeGreaterThan(5);
-    expect(score(false, SP.PUMP_HALF)).toBeLessThan(good * 0.4);
-    expect(score(true, 1.2)).toBeLessThan(good * 0.3);
-    expect(score(true, 0.12)).toBeLessThan(good * 0.3);
+    const one = score(false, SP.PUMP_HALF);
+    expect(one).toBeGreaterThan(good * 0.3);   // one thumb counts (a phone is forgiving)
+    expect(one).toBeLessThan(good * 0.75);     // but both together are clearly better
+    expect(score(true, 1.4)).toBeLessThan(good * 0.35);
+    expect(score(true, 0.12)).toBeLessThan(good * 0.35);
   });
   it('a wide stance (sticks apart up and down) never reads as a pop setup, and lets the board go fully sideways', () => {
     const k = skimSticks({ x: -1, y: -1 }, { x: 1, y: 1 });   // front stick up-left, back stick down-right: wide and pushed apart
@@ -195,5 +197,18 @@ describe('skim', () => {
     let j = 0; const e2 = run(trick, () => t2[j++] ?? I(), 2);
     expect(e2.some((e) => e.kind === 'pop')).toBe(true);
     expect(e2.some((e) => e.kind === 'land' && /flip/i.test(e.name))).toBe(true);
+  });
+  it('tapping PUMP in rhythm speeds you up as well as stick pumping does', () => {
+    const ride = (mode: 'none' | 'tap' | 'stick') => {
+      const s = onWave(); s.x = s.curlX + 14; s.V = 7; s.sx = 1.3; let t = 0;
+      for (let i = 0; i < 60 * 3; i++) { t += dt;
+        const wantTh = Math.max(-0.5, Math.min(0.5, -(s.sx - sTop(s.R) * 0.4) * 0.8)), hold = Math.max(-1, Math.min(1, (s.th - wantTh) * 2.5));
+        const x = Math.max(-1, Math.min(1, hold * 0.6 + (mode === 'stick' ? pumpX(t) * 0.8 : 0)));
+        stepSurfer(s, I({ left: { x, y: 0 }, right: { x, y: 0 }, push: mode === 'tap' && (t / SP.PUMP_HALF) % 1 < 0.4 }), dt); }
+      return s.V;
+    };
+    const none = ride('none'), tap = ride('tap'), stick = ride('stick');
+    expect(tap).toBeGreaterThan(none + 1.5);
+    expect(stick).toBeGreaterThan(none + 1.5);
   });
 });

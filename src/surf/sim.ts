@@ -16,13 +16,13 @@
 // The rider is a Skater (../skate/sim.ts) with extra fields, so the skate body motion and rider pose run on it unchanged.
 import { newSkater, G, type Skater, type SkateInput } from '../skate/sim';
 import { stepTricks, stanceSticks, leanInput, startAir, type TrickEvent, type TrickInput, type Stick } from '../skate/tricks';
-import { radiusAt, peelAt, barrelK, pocketK, pushK, sTop, facePoint, surfaceAt, SHORE, SHEET } from './wave';
+import { radiusAt, peelAt, barrelK, pocketK, pushK, sTop, facePoint, surfaceAt, SHORE, SHEET, PEEL } from './wave';
 
 export const SP = {
   // on the wave
   TURN: 2.7,         // rad/s carve rate at full input
   TURN_ACC: 14,      // rad/s^2
-  THRUST: 4.0,       // m/s^2 the wave's push in its sweet spot (pushK) on a steep face: riding there, the wave carries you
+  THRUST: 5.0,       // m/s^2 the wave's push in its sweet spot (pushK) on a steep face: riding there, the wave carries you
   BASE: 0.35,        // m/s^2 push anywhere on the face
   CATCH_DV: 2.2,     // m/s the wave gives you when you skim up onto its face in the sweet spot (it picks you up and throws you along)
   DRAG: 0.019,       // per metre, water drag (V^2)
@@ -100,6 +100,7 @@ export interface Surfer extends Skater {
   pumpQ: number;     // 0..1 the last swing's quality (HUD)
   pumpOn: number;    // 0..1 how much you are in a pumping rhythm right now (decays without good swings)
   push: number;      // m/s^2 the wave is driving you forward right now (the HUD and the feel read it)
+  tapT: number;      // seconds since the last PUMP button tap
   catchT: number;    // seconds since the wave picked you up (feedback), large when it has not
   steerAvg: number;  // the slow part of the steering (what you mean to do, under the pump's swing)
   runPhase: number;  // 0..1 through a stride (rider animation)
@@ -118,7 +119,7 @@ export function newSurfer(goofy = false): Surfer {
   const s = newSkater(goofy) as Surfer;
   Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
-    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99,
+    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99, tapT: 9,
     runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, gateN: false, gateT: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
   startRun(s, 0);
   return s;
@@ -127,7 +128,7 @@ export function newSurfer(goofy = false): Surfer {
 /** Where the run starts: this far up the beach from the trough (m). */
 export const RUN_START = SHORE + SHEET + 19;
 /** How far ahead of the curl the run starts: about how far it peels while you run and skim out, plus the open face you meet. */
-export const RUN_LEAD = 9.5 * 6.2 + 6;   // tuned so a tapped sprint meets the face about 20-30 m ahead of the curl; a lazy held run arrives as it breaks
+export const RUN_LEAD = PEEL * 6.2 + 6;   // tuned so a tapped sprint meets the face about 20-30 m ahead of the curl; a lazy held run arrives as it breaks
 
 /** A new ride: standing up the beach with the board under your arm. */
 export function startRun(s: Surfer, curlX: number) {
@@ -218,11 +219,13 @@ export function readPump(p: PumpState, nose: Stick, tail: Stick, dt: number): nu
   else if (Math.abs(c - p.cur) > 0.12) {
     // turned back from p.cur: the swing from p.ext to p.cur is done
     const swing = Math.abs(p.cur - p.ext), T = p.tCur - p.tExt;
-    if (swing > 0.5 && T > 0.1 && T < 1.4 && Math.abs(p.cur) > 0.3 && Math.sign(p.cur) === p.dir) {
+    if (swing > 0.35 && T > 0.1 && T < 1.6 && Math.abs(p.cur) > 0.2 && Math.sign(p.cur) === p.dir) {
       const swN = p.nMax - p.nMin, swT = p.tMax - p.tMin;
       const bothK = clamp((Math.min(swN, swT) / Math.max(0.05, swN, swT) - 0.3) / 0.5);
-      const amp = clamp((swing - 0.5) / 1.0), rhythm = Math.exp(-(((T - SP.PUMP_HALF) / 0.16) ** 2));   // 0.26..0.58 s a swing still counts well; frantic shaking does not
-      q = amp * rhythm * (0.2 + 0.8 * bothK);
+      // forgiving on a phone: a swing from a third of the way out counts, 0.2..0.7 s a swing still counts well, one thumb alone
+      // gets a little over half (both together get it all); frantic shaking still does not pay
+      const amp = clamp((swing - 0.35) / 0.85), rhythm = T < 0.2 ? 0 : Math.exp(-(((T - SP.PUMP_HALF) / 0.24) ** 2));
+      q = amp * rhythm * (0.55 + 0.45 * bothK);
       p.q = q; p.glow = 1;
     }
     p.ext = p.cur; p.tExt = p.tCur; p.dir = -p.dir; p.cur = c; p.tCur = p.clock;
@@ -318,7 +321,14 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   s.lean += ((s.mode === 'face' ? clamp(-s.yawVel * 0.2, -0.55, 0.55) : 0) - s.lean) * Math.min(1, 9 * dt);
 
   // ---- the pump: both feet swung rail to rail in a rhythm ----
-  const pq = readPump(s.pump, raw.nose, raw.tail, dt);
+  let pq = readPump(s.pump, raw.nose, raw.tail, dt);
+  // the PUMP button: tap it in rhythm, one tap per weight shift (about two a second); the first tap after a pause counts too
+  s.tapT += dt;
+  if (pushEdge && s.mode === 'face') {
+    const bq = s.tapT > 1.6 ? 0.6 : s.tapT < 0.16 ? 0 : 0.85 * Math.exp(-(((s.tapT - SP.PUMP_HALF) / 0.3) ** 2));   // mashing does not pay
+    s.tapT = 0;
+    if (bq > pq) { pq = bq; s.pump.q = bq; s.pump.glow = 1; }
+  }
   s.pumpOn = pq > 0.25 ? Math.min(1, s.pumpOn + 0.5) : Math.max(0, s.pumpOn - dt * 0.9);
   if (pq > 0 && s.mode === 'face') {
     s.pumpQ = pq;

@@ -12,8 +12,10 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * clamp(t);
 
 /** Barrel radius (m) at a point along the wave: about 2.2 m (a lip about 4 m over the trough), swelling and easing in sections. */
 export const radiusAt = (x: number) => 2.2 * (1 + 0.14 * Math.sin(x / 110) + 0.06 * Math.sin(x / 37 + 1));
-/** How fast the curl runs along the wave (m/s) where it is now: 9.5 give or take, so some sections race and some slow down. */
-export const peelAt = (curlX: number) => 9.5 + 1.4 * Math.sin(curlX / 90);
+/** How fast the curl runs along the wave (m/s): 11 give or take 1.4, so some sections race and some slow down. Riding with
+ *  the curl you go about this fast (40 km/h, around a pro's top speed in a contest), so this sets the game's speed. */
+export const PEEL = 11;
+export const peelAt = (curlX: number) => PEEL + 1.4 * Math.sin(curlX / 90);
 
 /** Angle (rad) the inside profile sweeps from the trough, by distance ahead of the curl (d, m). */
 export function spanAt(d: number): number {

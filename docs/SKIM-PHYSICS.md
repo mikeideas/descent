@@ -67,3 +67,11 @@ Michael (2026-12-21): "riding on a wave moves you forward but the interaction wi
 - The catch: skimming up onto the face in the sweet spot adds 2.2 m/s x the push there ("Caught the wave" / "In the pocket"), with a rush sound, a buzz, a spray burst and the view kicking wide.
 - Felt all the time: a WAVE bar (how hard the wave drives you, teal in the sweet spot), a fan of water off the tail that thickens with the push, the board's hiss rising with it, the camera trailing a little further and the view widening.
 - 30 practice rides: no accidental tricks, no wipeouts, 836 s in the barrel. That is generous for a sloppy-thumb bot that holds its line; humans will find it harder.
+
+## v0.29: speed you can actually get
+Michael (2026-12-21): "I still can't manage to get speed".
+- Why: once the wave carries you, you settle at the curl's speed (the sweet spot holds you level with it), and that was 9.5 m/s (34 km/h). The wave now peels at 11 +/- 1.4 m/s (40 km/h, about a contest pro's top speed; PEEL in wave.ts), with THRUST 5.0 to match.
+- PUMP button on the board (the RUN button becomes PUMP once you are on): tap it in rhythm, about two taps a second, one tap per weight shift. The first tap after a pause counts; mashing (taps under 0.16 s apart) does nothing. This is how mobile surf games do it (True Surf, The Ramp).
+- Stick pumping is forgiving: a swing from a third of the way out counts, 0.2-0.7 s a swing still scores well, one thumb alone gets a little over half. Swings faster than 0.2 s score nothing.
+- Feel: a big km/h readout (teal when you are faster than the wave), and the view widens up to 16 degrees with speed.
+- Measured (bot, full ride from the beach): gliding averages 32 km/h on the face (top 43); tapping PUMP averages 39 km/h (top 56). Tapping fast enough outruns the barrel, so stall to sit back in.

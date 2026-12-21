@@ -87,7 +87,10 @@ const waveFill = css(document.createElement('div'), 'height:100%;width:0;backgro
 waveBar.appendChild(waveFill); waveBox.append('WAVE', waveBar);
 const stanceEl = document.createElement('span'), slideEl = document.createElement('span'), paceEl = document.createElement('span');
 meter.append(stanceEl, waveBox, pumpBox, paceEl, slideEl);
-document.body.append(hud, tubeEl, stat, hintEl, meter);
+// a big speedometer over the meters
+const speedEl = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(172px + env(safe-area-inset-bottom));pointer-events:none;z-index:5;' +
+  'font:900 30px system-ui;color:#fff;letter-spacing:.02em;text-shadow:0 2px 6px rgba(0,30,50,0.6);transition:color .2s');
+document.body.append(hud, tubeEl, stat, hintEl, meter, speedEl);
 
 // ---- menu ----
 const menuBtn = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);top:calc(34px + env(safe-area-inset-top));padding:6px 12px;' +
@@ -111,7 +114,7 @@ const paintMenu = () => {
   <div><b>Wide stance</b>: sticks apart up and down (front foot up, back foot down). Steadier, and the board can go fully sideways.</div>
   <div><b>Hydroplane sideways</b>: push the sticks apart sideways (${fr} stick ${fr}, ${bk} stick ${bk}), or toward each other for the other way. On the wave face the board lets go and runs down it fast; on flat water it scrubs speed. Hold it fully round with a wide stance for a 180 slide. Swing it back straight for a kick.</div>
   <div><b>Ride the wave</b>: the wave carries you. Its push is strongest in the pocket, about 7 m ahead of where it breaks and high on the face; the WAVE bar shows how hard it is driving you (teal = the sweet spot). Skim up onto the face there and it picks you up and throws you along. Drift out onto the shoulder and it lets you go.</div>
-  <div><b>Pump</b>: swing <i>both</i> sticks left and right together, about two swings a second, in time. Each good pump adds up to 13% speed, most when you are low on the face or heading down it (pumping while you climb is worth half). The PUMP bar lights and the phone buzzes on each one; one stick alone barely counts. PACE shows your speed against the wave: under 1.0x the curl is catching you. Pumping tops out at about 1.35x, so stall to sit back in the barrel.</div>
+  <div><b>Pump</b>: tap <b>PUMP</b> in rhythm, about two taps a second (mashing does nothing), or swing the sticks left and right together, about two swings a second, in time (both thumbs together count most). Each good pump adds up to 13% speed, most when you are low on the face or heading down it (pumping while you climb is worth half). The PUMP bar lights and the phone buzzes on each one. PACE shows your speed against the wave: under 1.0x the curl is catching you. Pumping tops out at about 1.35x, so stall to sit back in the barrel.</div>
   <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper.</div>
   <div style="margin-bottom:14px"><b>Air</b>: pop = push the ${bk} stick <i>straight</i> down and let go (carving never pops). In the air, flick the ${fr} stick on its own for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
@@ -177,7 +180,7 @@ function step(dt: number) {
     : s.mode === 'drop' ? { name: 'Jump_Start', phase: Math.min(1, s.dropT / SP.DROP_T) * 0.9 }
     : s.mode === 'out' ? { name: 'Idle_Loop', phase: Math.min(0.99, s.outT / 3) } : undefined;
   const beachMode = s.mode === 'run' || s.mode === 'drop';
-  input.setLabels(beachMode ? 'RUN' : '', beachMode ? 'DROP' : 'STALL');
+  input.setLabels(beachMode ? 'RUN' : 'PUMP', beachMode ? 'DROP' : 'STALL');
 }
 
 const fwd = new THREE.Vector3(), up = new THREE.Vector3(), right = new THREE.Vector3(), basis = new THREE.Matrix4(), q = new THREE.Quaternion();
@@ -331,7 +334,7 @@ function render() {
   camLook.lerp(look, 1 - Math.exp(-9 * fdt));
   camera.position.copy(camPos); camera.lookAt(camLook);
   pumpKick = Math.max(0, pumpKick - fdt * 2.5);
-  const fov = 72 + Math.min(12, Math.max(0, s.V - 7) * 1.3) + pumpKick * 3 + s.push * 0.5; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 3 * fdt); camera.updateProjectionMatrix(); }
+  const fov = 72 + Math.min(16, Math.max(0, s.V - 7) * 1.6) + pumpKick * 3 + s.push * 0.5;   // the view stretches wider the faster you go if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 3 * fdt); camera.updateProjectionMatrix(); }
   // ---- HUD ----
   const last = s.last;
   if (last && last.t < 2.4) { trickEl.textContent = last.name; sub.textContent = last.points ? `+${last.points}` : s.bailT > 0 ? 'Back up the beach in a moment' : ''; hud.style.opacity = last.t < 2 ? '1' : '0'; }
@@ -343,6 +346,8 @@ function render() {
   hintEl.style.opacity = hintEl.textContent ? '1' : '0';
   hintEl.style.color = wetNow ? '#7ff0e0' : '#fff';
   meter.style.opacity = onFoot ? '0' : '1';
+  speedEl.innerHTML = `${Math.round(s.V * 3.6)}<span style="font:800 13px system-ui;opacity:.8"> km/h</span>`;
+  speedEl.style.color = s.V > peelAt(s.curlX) ? '#7ff0e0' : '#fff';
   pumpFill.style.width = `${Math.round(s.pump.glow * s.pump.q * 100)}%`;
   waveFill.style.width = `${Math.round(Math.min(1, s.push / (SP.THRUST * 0.85)) * 100)}%`;
   waveFill.style.background = s.push > SP.THRUST * 0.6 ? '#7ff0e0' : '#ffffff';
