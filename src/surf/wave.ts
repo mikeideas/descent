@@ -14,7 +14,7 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * clamp(t);
 export const radiusAt = (x: number) => 2.2 * (1 + 0.14 * Math.sin(x / 110) + 0.06 * Math.sin(x / 37 + 1));
 /** How fast the curl runs along the wave (m/s): 11 give or take 1.4, so some sections race and some slow down. Riding with
  *  the curl you go about this fast (40 km/h, around a pro's top speed in a contest), so this sets the game's speed. */
-export const PEEL = 11;
+export const PEEL = 8;   // slowed from 11 (Michael: slower, so you can learn to carve, get out in front and air off it)
 export const peelAt = (curlX: number) => PEEL + 1.4 * Math.sin(curlX / 90);
 
 /** Angle (rad) the inside profile sweeps from the trough, by distance ahead of the curl (d, m). */

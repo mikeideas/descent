@@ -22,7 +22,9 @@ export const SP = {
   // on the wave
   TURN: 2.7,         // rad/s carve rate at full input
   TURN_ACC: 14,      // rad/s^2
-  THRUST: 5.0,       // m/s^2 the wave's push in its sweet spot (pushK) on a steep face: riding there, the wave carries you
+  // the wave's push in its sweet spot (pushK) on a steep face, set from the wave's speed so a glide on a good line settles just
+  // faster than the curl (drag + friction balance it at about 1.08x PEEL), whatever speed the wave peels at
+  THRUST: (0.019 * (1.08 * PEEL) ** 2 + 0.35) / 0.82,
   BASE: 0.35,        // m/s^2 push anywhere on the face
   CATCH_DV: 2.2,     // m/s the wave gives you when you skim up onto its face in the sweet spot (it picks you up and throws you along)
   DRAG: 0.019,       // per metre, water drag (V^2)
@@ -34,7 +36,7 @@ export const SP = {
   LAUNCH: 0.72,      // share of the up-face speed kept as height when you leave the top
   BOG: 1.8,          // m/s: slower and the wave leaves you
   CAUGHT: -1.6,      // m behind the curl: the lip and the foam ball land on you
-  WIPE_T: 1.6,
+  WIPE_T: 1.0,       // s of tumbling before you are back up (short: Michael wants quick resets)
   TUBE_MIN: 0.4,     // s in the barrel to score it
   // skimming the flats (research: ~1.2 m/s^2 on a thin film, about double in deeper water; sinks under ~2 m/s)
   SHEET_FRIC: 0.9,   // m/s^2 on the wet sand sheet (a 6 mm film: the board barely touches)
@@ -224,11 +226,11 @@ export function boardView(v: Stick, goofy: boolean): Stick {
 }
 
 /** Board view as Michael rides it (2026-12-21): the sticks are your feet seen looking down at the board (nose to the screen's
- *  left for regular, right for goofy, toes up the screen), and you TURN by twisting your feet: right stick up with the left stick
- *  down turns left (for a goofy rider going backside: up the face), right down with left up turns right, in either stance.
+ *  left for regular, right for goofy, toes up the screen). You TURN with both feet: both sticks up turns left (up the face),
+ *  both down turns right (down the face), in either stance; twisting them opposite ways (one up, one down) swings the board
+ *  sideways (hydroplane).
  *  Both sticks toward the nose = weight forward (nose down, faster), toward the tail = nose up (slower); sticks apart left and
- *  right = a wider stance; both sticks up or both down together = the board swung sideways (hydroplane); one stick on its own
- *  up or down (the front foot's flick) = a flip. Converted to the classic sticks the sim reads (up = toward the nose, the same
+ *  right = a wider stance; one stick on its own up or down (the front foot's flick) = a flip. Converted to the classic sticks the sim reads (up = toward the nose, the same
  *  way sideways = carve, opposite ways sideways = slide), so every move and its tuning stay the same. Physical sticks in. */
 export function boardSticks(L: Stick, R: Stick, goofy: boolean): { left: Stick; right: Stick } {
   const toward = goofy ? -1 : 1;                                    // classic up (toward the nose) from a stick's left/right
@@ -237,8 +239,8 @@ export function boardSticks(L: Stick, R: Stick, goofy: boolean): { left: Stick; 
   const same = Math.sign(L.y) === Math.sign(R.y) ? Math.min(Math.abs(L.y), Math.abs(R.y)) * Math.sign(L.y) : 0;
   const resL = L.y - (Math.sign(L.y) === -Math.sign(R.y) ? -twist : same), resR = R.y - (Math.sign(L.y) === -Math.sign(R.y) ? twist : same);
   return {
-    left: { x: twist - same - resL, y: L.x * toward },
-    right: { x: twist + same - resR, y: R.x * toward },
+    left: { x: same - twist - resL, y: L.x * toward },     // both up (negative) = turn left; the twist = a slide
+    right: { x: same + twist - resR, y: R.x * toward },
   };
 }
 
@@ -345,7 +347,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     s.outT += dt;
     if (-s.bS < SHORE - 0.5) s.bS -= 0.6 * dt;
     const dx = s.bX - s.x, ds = s.bS - s.sx, dist = Math.hypot(dx, ds), sp = inp.push ? 2.3 : 1.2;
-    if (dist < 0.7) { s.last = { name: 'Board recovered', points: 0, t: 0 }; startRun(s, s.curlX); s.last = { name: 'Board recovered', points: 0, t: 0 }; return []; }
+    if (dist < 0.7 || s.outT > 1.4) { s.last = { name: 'Board recovered', points: 0, t: 0 }; startRun(s, s.curlX); s.last = { name: 'Board recovered', points: 0, t: 0 }; return []; }
     s.x += dx / dist * sp * dt; s.sx += ds / dist * sp * dt; s.th = Math.atan2(ds, dx); s.V = sp;
     s.runPhase = (s.runPhase + dt * 0.7) % 1;
     if (s.banked) s.banked.t += dt;

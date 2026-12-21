@@ -27,7 +27,7 @@ export function practiceRide(seed: number, sec = 40, log?: string[]) {
       const wantS = sTop(s.R) * 0.4;
       const wantTh = s.sx < -3 ? 0.8 : s.sx < 0.3 ? 0.45 : Math.max(-0.6, Math.min(0.6, -(s.sx - wantS) * 0.8));
       const steer = Math.max(-1, Math.min(1, (s.th - wantTh) * 2.5));
-      const pump = s.sx > 0 && s.sx < sTop(s.R) * 0.6 && s.V < peelAt(s.curlX) + 0.5 ? 0.9 * Math.sin(Math.PI * t / pumpHalf) : 0;   // pump low on the face, on the drop
+      const pump = s.sx > 0 && s.sx < sTop(s.R) * 0.6 && s.d < 8 && s.V < peelAt(s.curlX) + 0.5 ? 0.9 * Math.sin(Math.PI * t / pumpHalf) : 0;   // pump low on the face, on the drop
       // carve intent: both thumbs the same way
       const c = Math.max(-1, Math.min(1, steer * 0.5 + pump));   // the game reads both sticks right as the same turn in either stance
       if (r() < dt / 2.5) liftL = 0.08 + r() * 0.1; if (r() < dt / 2.5) liftR = 0.08 + r() * 0.1;
@@ -39,7 +39,7 @@ export function practiceRide(seed: number, sec = 40, log?: string[]) {
       };
       inp.left = thumb(arcL, liftL); inp.right = thumb(arcR, liftR);
       liftL = Math.max(0, liftL - dt); liftR = Math.max(0, liftR - dt);
-      inp.brake = s.sx > 0 && s.d > 11 && s.V > peelAt(s.curlX) + 1;
+      inp.brake = s.sx > 0 && s.d > 10 && s.V > peelAt(s.curlX) * 0.95;   // ahead of the barrel: stall back into it
     }
     const ev = stepSurfer(s, inp, dt);
     if (log && s.mode === 'face') { log.push(`t${t.toFixed(2)} sx${s.sx.toFixed(2)}/${sTop(s.R).toFixed(2)} th${s.th.toFixed(2)} V${s.V.toFixed(1)} d${s.d.toFixed(1)} pk${s.pumpOn.toFixed(1)} x${inp.left.x.toFixed(2)} ${s.wipe}`); if (log.length > 400) log.shift(); if (s.wipe) break; }

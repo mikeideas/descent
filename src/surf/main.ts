@@ -13,6 +13,7 @@ import { createSound } from '../skate/sound';
 import type { SkateInput } from '../skate/sim';
 import { newSurfer, stepSurfer, startRun, place, boardSticks, chainMult, SP } from './sim';
 import { createWave, createBeach } from './waveMesh';
+import { createProps } from './props';
 import { makeSkimboard, SKIM } from './skimboard';
 import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY, peelAt } from './wave';
 
@@ -35,19 +36,21 @@ document.addEventListener('touchmove', (e) => { if (e.touches.length > 1) e.prev
 const scene = new THREE.Scene();
 const SKY = 0xa9d6e8;
 scene.background = new THREE.Color(SKY);
-scene.fog = new THREE.Fog(SKY, 70, 280);
+scene.fog = new THREE.Fog(0xdcebf1, 90, 340);   // a pale sea haze toward the horizon (the sky dome paints the rest)
 const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 800);
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
-scene.add(new THREE.HemisphereLight(0xe8f6ff, 0x2a6f80, 1.5));
-const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
-const SUN = new THREE.Vector3(0.35, 1, 0.55).normalize();   // over the beach, so the lip glows and the face is lit
+scene.add(new THREE.HemisphereLight(0xe2f0fb, 0x8a7a5e, 1.35));   // sky above, warm sand bounce below
+const sun = new THREE.DirectionalLight(0xfff0d8, 2.9);
+// a low afternoon sun out over the sea: the lip glows backlit, the wet sand flares, shadows fall toward the beach (as in the clips)
+const SUN = new THREE.Vector3(0.22, 0.42, -0.88).normalize();
 sun.castShadow = true; sun.shadow.mapSize.set(PHONE ? 1024 : 2048, PHONE ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.5, far: 50 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
-const wave = createWave(scene);
-const beach = createBeach(scene);
+const wave = createWave(scene, SUN);
+const beach = createBeach(scene, SUN);
+const props = createProps(scene, SUN);
 
 // rig = the board's frame (normal up, nose along the board); pivot = deck top, carries flip / shove-it / roll
 const rig = new THREE.Group(); scene.add(rig);
@@ -55,7 +58,17 @@ const pivot = new THREE.Group(); pivot.rotation.order = 'YXZ'; pivot.position.y 
 const boardMesh = makeSkimboard(); pivot.add(boardMesh);
 const looseBoard = makeSkimboard(); scene.add(looseBoard);   // the board when it is not under the feet: carried, dropped, washed off
 const rider = createRider(rig, pivot, { outfit: 'skim' });
-const input = createSkateInput({ push: 'RUN', brake: 'DROP', shoulder: false, feet: true });
+// the wake: two white foam lines peeling off the rails behind the board, spreading and fading over a couple of seconds
+const WAKE = 70;
+const wakePts: { a: THREE.Vector3; b: THREE.Vector3; t: number }[] = [];
+const wakeGeo = new THREE.BufferGeometry();
+const wakePos = new Float32Array(WAKE * 4 * 3), wakeCol = new Float32Array(WAKE * 4 * 3);
+wakeGeo.setAttribute('position', new THREE.BufferAttribute(wakePos, 3)); wakeGeo.setAttribute('color', new THREE.BufferAttribute(wakeCol, 3));
+{ const idx: number[] = []; for (const side of [0, 1]) for (let k = 0; k < WAKE - 1; k++) { const a = (side * WAKE + k) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } wakeGeo.setIndex(idx); }
+const wakeMesh = new THREE.Mesh(wakeGeo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+wakeMesh.frustumCulled = false; scene.add(wakeMesh);
+let wakeAcc = 0;
+const input = createSkateInput({ push: 'RUN', brake: 'DROP', shoulder: false, feet: true, reset: true });
 const sound = createSound();
 
 const s = newSurfer(settings.goofy);
@@ -127,7 +140,7 @@ const paintMenu = () => {
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STICKS</div>
   <div style="display:flex;gap:8px;margin-bottom:8px"><button id="sk-b" style="${b(sticks === 'board')}">Board view (looking down)</button><button id="sk-c" style="${b(sticks === 'classic')}">Classic (up = nose)</button></div>
   <div style="opacity:.75;margin-bottom:12px">${sticks === 'board'
-    ? `Board view: each stick is your foot as you see it looking down at the board. The nose is to the ${settings.goofy ? 'right' : 'left'}, your toes point up the screen. <b>Turn</b>: twist your feet: right stick up + left stick down turns left (up the face going backside), right down + left up turns right. <b>Weight</b>: both sticks toward the nose = nose down, faster; toward the tail = nose up, slower. <b>Spread your feet</b>: sticks apart left and right. <b>Hydroplane sideways</b>: both sticks up (or both down). <b>Pump</b>: twist left-right in rhythm, or both sticks toward the nose and back (hop, hop, hop). <b>Pop</b>: back stick toward the tail, let go. <b>Flip</b>: flick the front stick up or down on its own.`
+    ? `Board view: each stick is your foot as you see it looking down at the board. The nose is to the ${settings.goofy ? 'right' : 'left'}, your toes point up the screen. <b>Turn</b>: both sticks up turns left (up the face), both down turns right (down the face). <b>Weight</b>: both sticks toward the nose = nose down, faster; toward the tail = nose up, slower. <b>Spread your feet</b>: sticks apart left and right. <b>Hydroplane sideways</b>: twist them, one up and one down. <b>Pump</b>: both sticks up and down in rhythm, or both toward the nose and back (hop, hop, hop). <b>Pop</b>: back stick toward the tail, let go. <b>Flip</b>: flick the front stick up or down on its own.`
     : `Classic: up on a stick = toward the nose, sideways = toes / heels (the skate game's layout).`}</div>
   <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. The moves below are written in Classic terms; in board view use the mapping above.</div>
   <div><b>Run</b>: hold RUN (pad A, Space) for a steady run; <b>tap RUN fast to sprint</b> (each tap is a harder stride: that is how you catch the wave). Or step each stick up in turn. Either stick sideways steers.</div>
@@ -163,14 +176,16 @@ let override: SkateInput | null = null, paused = false, camOverride: { pos: THRE
 
 const motion = newMotion();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
-type View = 'behind' | 'wide';
-let view: View = localStorage.getItem('descent.surfview') === 'wide' ? 'wide' : 'behind';
+type View = 'behind' | 'wide' | 'pov';
+const savedView = localStorage.getItem('descent.surfview');
+let view: View = savedView === 'wide' || savedView === 'pov' ? savedView : 'behind';
+const headP = new THREE.Vector3();
 let lastSlide = false, pumpKick = 0, pumpSpray = 0, carveFlash = 99, flickFlash = 99;
 
 function step(dt: number) {
   const gp = navigator.getGamepads?.().find((g) => g), st = !!gp?.buttons[9]?.pressed; if (st && !padStart) setMenu(!menuOpen); padStart = st;
   const e = input.takeEdges();
-  if (e.view) { view = view === 'behind' ? 'wide' : 'behind'; try { localStorage.setItem('descent.surfview', view); } catch { /* */ } s.last = { name: view === 'wide' ? 'Wide view' : 'Behind view', points: 0, t: 0.4 }; }
+  if (e.view) { view = view === 'behind' ? 'pov' : view === 'pov' ? 'wide' : 'behind'; try { localStorage.setItem('descent.surfview', view); } catch { /* */ } s.last = { name: view === 'wide' ? 'Wide view' : view === 'pov' ? 'First-person view' : 'Behind view', points: 0, t: 0.4 }; }
   if (e.swap) saveSettings({ goofy: !settings.goofy });
   if (e.respawn) startRun(s, s.curlX);
   if (menuOpen || paused) return;
@@ -276,8 +291,8 @@ function contextHint(): string {
   if (s.mode === 'run') return `${RUN}: tap fast to sprint · either stick steers · ${DROP} (or pop) on the wet sand`;
   if (s.mode === 'swim') return `Wading out to your board · hold ${RUN} to hurry`;
   if (s.mode === 'out' || s.mode === 'drop' || s.bailT > 0) return '';
-  if (s.mode === 'hop' || s.mode === 'launch') return `Spin: ${bv ? 'twist the sticks' : 'both sticks sideways'} · flick the front stick: flip · ${GRAB}: grab`;
-  const lean = bv ? 'twist to turn: right stick up + left down = left, the reverse = right' : 'both sticks sideways: carve';
+  if (s.mode === 'hop' || s.mode === 'launch') return `Spin: ${bv ? 'both sticks up / down' : 'both sticks sideways'} · flick the front stick: flip · ${GRAB}: grab`;
+  const lean = bv ? 'both sticks up = turn left, both down = turn right' : 'both sticks sideways: carve';
   if (s.sx < 0) return `${lean} · aim for the face just ahead of the curl · ${PUMP} keeps your speed`;
   return `Carve up and down the face to pump speed (${lean}) · ${PUMP}: hold, or tap with the glow · ${STALL} slows · ${GRAB}: rail grab · pop: back stick ${bv ? 'to the tail' : 'down'}, let go`;
 }
@@ -287,6 +302,7 @@ function render() {
   adaptResolution(fdt);
   wave.update(s.x, s.curlX, clock, fdt);
   beach.update(s.x, clock);
+  props.update(s.x, camera.position);
   const R = s.R, top = sTop(R), f = facePoint(Math.min(s.sx, top), R);
   const sg = s.goofy ? -1 : 1, t = s.tricks;
   const onFoot = s.mode === 'run' || s.mode === 'drop' || s.mode === 'out';
@@ -384,6 +400,30 @@ function render() {
     for (let k = 0; k < pumpSpray; k++) { const sd = k % 2 ? 1 : -1, lat = right.clone().multiplyScalar(sd * (0.6 + Math.random())); wave.emit(s.x, s.y + 0.05, s.z, tdir.x * s.V * 0.3 + lat.x, 1 + Math.random() * 2, tdir.z * s.V * 0.3 + lat.z + nrm.z, 0.45); }
     pumpSpray = 0;
   }
+  // ---- the wake ----
+  wakeAcc += fdt;
+  const skimming = s.grounded && !onFoot && s.bailT <= 0 && s.V > 1.5 && s.mode === 'face';
+  if (wakeAcc > 0.045) {
+    wakeAcc = 0;
+    if (skimming) {
+      const side = new THREE.Vector3().crossVectors(nrm, new THREE.Vector3(Math.cos(s.th), Math.sin(s.th) * f.ty, Math.sin(s.th) * f.tz)).normalize();
+      const base = new THREE.Vector3(s.x, s.y, s.z).addScaledVector(nrm, 0.025);
+      wakePts.unshift({ a: base.clone().addScaledVector(side, 0.22), b: base.clone().addScaledVector(side, -0.22), t: 0 });
+    } else if (wakePts.length) wakePts.unshift({ ...wakePts[0], t: 99 });   // a gap
+    if (wakePts.length > WAKE) wakePts.length = WAKE;
+  }
+  for (const w of wakePts) w.t += fdt;
+  for (let side = 0; side < 2; side++) for (let k = 0; k < WAKE; k++) {
+    const w = wakePts[k], o = ((side * WAKE + k) * 2) * 3;
+    if (!w) { wakePos.fill(0, o, o + 6); wakeCol.fill(0, o, o + 6); continue; }
+    const pnt = side ? w.b : w.a, other = side ? w.a : w.b, spread = 1 + w.t * 0.9;
+    const out = pnt.clone().sub(other).normalize(), wdt = 0.06 + w.t * 0.05;
+    const p0 = pnt.clone().addScaledVector(out, (spread - 1) * 0.3), p1 = p0.clone().addScaledVector(out, wdt);
+    wakePos.set([p0.x, p0.y, p0.z, p1.x, p1.y, p1.z], o);
+    const k2 = w.t > 50 ? 0 : Math.max(0, 1 - w.t / 2.4) * 0.75;
+    wakeCol.set([k2, k2, k2, k2 * 0.6, k2 * 0.6, k2 * 0.6], o);
+  }
+  wakeGeo.attributes.position.needsUpdate = true; wakeGeo.attributes.color.needsUpdate = true;
   if (s.mode === 'drop' && s.dropT < 0.05) for (let k = 0; k < 14; k++) wave.emit(s.bX, s.bY + 0.02, s.bZ, (Math.random() - 0.5) * 2, 0.5 + Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.4);
   // ---- camera ----
   let want: THREE.Vector3, look: THREE.Vector3;
@@ -398,7 +438,13 @@ function render() {
       want.lerp(new THREE.Vector3(s.x - 3.6, s.y + 0.9, s.z + 1.3), lineK);
       look.lerp(new THREE.Vector3(s.x + 4, s.y + 0.55, s.z - 0.2), lineK);
     }
-  } else if (view === 'behind') {
+  } else if (view === 'pov' && s.bailT <= 0) {
+    // first person: just ahead of your face, looking down the line over the nose of the board (the reference clip's camera)
+    rider.headWorld(headP);
+    const tdir = new THREE.Vector3(Math.cos(s.th), Math.sin(s.th) * f.ty, Math.sin(s.th) * f.tz).normalize();
+    want = headP.clone().addScaledVector(tdir, 0.32).addScaledVector(up, 0.06);
+    look = headP.clone().addScaledVector(tdir, 7).addScaledVector(up, -1.1);
+  } else if (view === 'behind' || view === 'pov') {
     const dir = Math.cos(s.th) >= -0.2 || s.mode === 'launch' ? 1 : -1;
     want = new THREE.Vector3(s.x - dir * (3.6 + s.push * 0.12), s.y + 0.9, s.z + 1.3);   // the camera trails a little further when the wave drives you
     look = new THREE.Vector3(s.x + dir * 4, s.y + 0.55, s.z - 0.2);
@@ -408,7 +454,7 @@ function render() {
   }
   keepDry(want);
   if (s.mode === 'run' && s.V < 0.05) { camPos.copy(want); camLook.copy(look); }   // standing at the top: the camera is already behind you
-  camPos.lerp(want, 1 - Math.exp(-6 * fdt));
+  camPos.lerp(want, 1 - Math.exp(-(view === 'pov' && !onFoot ? 25 : 6) * fdt));   // first person rides tight to your head
   keepDry(camPos);   // the eased position too, so the camera never cuts through the lip on its way round
   camLook.lerp(look, 1 - Math.exp(-9 * fdt));
   camera.position.copy(camPos); camera.lookAt(camLook);

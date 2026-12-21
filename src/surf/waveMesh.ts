@@ -5,7 +5,7 @@
 // edge, and faint streaks that run up the face (the water flowing up it) so the wave feels alive even when you hold still.
 // Spray: points thrown off the lip and out of the foam ball.
 import * as THREE from 'three/webgpu';
-import { vertexColor, attribute, normalWorld, positionWorld, cameraPosition, time, faceDirection, vec3, float, pow, max, dot, reflect, normalize, mix, saturate, sin, cos, uniform } from 'three/tsl';
+import { vertexColor, attribute, normalWorld, positionWorld, cameraPosition, cameraViewMatrix, time, faceDirection, vec3, vec4, float, pow, max, dot, reflect, normalize, mix, saturate, sin, cos, uniform, step, mx_noise_float } from 'three/tsl';
 import { radiusAt, spanAt, profilePoint, TAU, SHORE, SHEET, BEACH_SLOPE } from './wave';
 
 // columns: 1 m apart near the rider (30 m behind to 40 m ahead), 3 m apart further out where the fog softens it (60 m more
@@ -17,24 +17,25 @@ const ROWS = FLAT + FACE;
 const BROWS = 12;                    // back of the wave
 const SPAN_MAX = 1.9 * Math.PI;      // the widest the inside profile ever sweeps (spanAt just ahead of the curl)
 
-const deep = new THREE.Color(0x0e5d78), mid = new THREE.Color(0x1a9bb0), lipC = new THREE.Color(0x58cfc6), foam = new THREE.Color(0xf2f7f5), flatC = new THREE.Color(0x166f88), curtain = new THREE.Color(0x1b7f8f);
+const deep = new THREE.Color(0x0e5d78), mid = new THREE.Color(0x1a9bb0), lipC = new THREE.Color(0x58cfc6), foam = new THREE.Color(0xf2f7f5), flatC = new THREE.Color(0x166f88), curtain = new THREE.Color(0x1b7f8f), shallowC = new THREE.Color(0x45c4b8);
 const tmp = new THREE.Color();
 const hash = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 const noise1 = (x: number) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return hash(i) * (1 - u) + hash(i + 1) * u; };
 
 function strip(cols: number, rows: number) {
   const g = new THREE.BufferGeometry();
-  const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3), nor = new Float32Array(cols * rows * 3), thin = new Float32Array(cols * rows);
+  const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3), nor = new Float32Array(cols * rows * 3), thin = new Float32Array(cols * rows), clear = new Float32Array(cols * rows);
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('aThin', new THREE.BufferAttribute(thin, 1));   // 0..1 how thin the water is here (the lip glows through)
+  g.setAttribute('aClear', new THREE.BufferAttribute(clear, 1));  // 0..1 shallow enough to see the sand through
   const idx: number[] = [];
   for (let i = 0; i < cols - 1; i++) for (let j = 0; j < rows - 1; j++) {
     const a = i * rows + j, b = (i + 1) * rows + j;
     idx.push(a, b, a + 1, b, b + 1, a + 1);
   }
   g.setIndex(idx);
-  return { g, pos, col, nor, thin };
+  return { g, pos, col, nor, thin, clear };
 }
 
 /** Normals straight from each column's profile (perpendicular to it in the cross-section), far cheaper than recomputing them
@@ -68,7 +69,12 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
   scene.add(faceMesh, backMesh);
 
   // the flat sea in front (toward the shore) and behind
-  const sea = new THREE.Mesh(new THREE.PlaneGeometry(1200, 600), new THREE.MeshStandardMaterial({ color: 0x15708a, roughness: 0.22, metalness: 0.05 }));
+  // the open sea out behind the wave: the same water as the wave (Fresnel sky, ripples, glints), deepening with distance
+  const seaG = new THREE.PlaneGeometry(1200, 600, 24, 12);
+  { const n = seaG.attributes.position.count, col = new Float32Array(n * 3), thin = new Float32Array(n), c = new THREE.Color();
+    for (let i = 0; i < n; i++) { const far = Math.min(1, Math.abs(seaG.attributes.position.getY(i) - 300) / 600); c.set(0x177a93).lerp(new THREE.Color(0x0f5f7a), far); col.set([c.r, c.g, c.b], i * 3); }
+    seaG.setAttribute('color', new THREE.BufferAttribute(col, 3)); seaG.setAttribute('aThin', new THREE.BufferAttribute(thin, 1)); seaG.setAttribute('aClear', new THREE.BufferAttribute(new Float32Array(n), 1)); }
+  const sea = new THREE.Mesh(seaG, waterMaterial(sunDir));
   sea.rotation.x = -Math.PI / 2; sea.position.set(0, -0.35, -300); scene.add(sea);   // out behind the wave, below the back's foot so they never fight
 
   // spray off the lip and out of the foam ball
@@ -122,7 +128,8 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
           // the flat water: varied, not one flat colour, and it darkens into the trough over the last 4 m so the face rises out
           // of it in one curve with no crease
           const n = noise1(x * 0.23 + z * 0.4 + t * 0.15), n2 = noise1(x * 0.9 - z * 0.7 - t * 0.6);
-          tmp.copy(flatC).multiplyScalar(0.9 + 0.14 * n + 0.06 * n2).lerp(deep, Math.max(0, 1 - z / 4) * 0.9);
+          tmp.copy(flatC).multiplyScalar(0.9 + 0.14 * n + 0.06 * n2).lerp(shallowC, Math.min(1, Math.max(0, (z - 2) / 9))).lerp(deep, Math.max(0, 1 - z / 4) * 0.9);
+          face.clear[i * ROWS + j] = broken ? 0 : Math.min(1, Math.max(0, (z - 1.5) / 8));
           if (broken) tmp.lerp(foam, foamK * Math.max(0, Math.min(1, 1.4 - z / (2.5 - d * 0.35))) * (0.75 + 0.25 * noise1(x * 0.5 + z)));
         } else {
           // along the profile: ang = 0 in the trough, pi at the crest, then the lip throwing over and falling to its landing
@@ -169,7 +176,7 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
         emit(x + Math.random(), 0.3 + Math.random() * R0, (Math.random() - 0.3) * R0 * 1.4, 2 + Math.random() * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.5 + Math.random() * 0.6);
       }
     }
-    face.g.attributes.position.needsUpdate = true; face.g.attributes.color.needsUpdate = true; face.g.attributes.aThin.needsUpdate = true;
+    face.g.attributes.position.needsUpdate = true; face.g.attributes.color.needsUpdate = true; face.g.attributes.aThin.needsUpdate = true; face.g.attributes.aClear.needsUpdate = true;
     back.g.attributes.position.needsUpdate = true; back.g.attributes.color.needsUpdate = true;
     face.g.attributes.normal.needsUpdate = true; back.g.attributes.normal.needsUpdate = true;
     sea.position.x = riderX;
@@ -187,14 +194,14 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
 // ---- the beach: wet sand with a glassy film at the waterline, dry sand rising up to the dunes ----
 const BCOLS = 300, SROWS = 30, BSTEP = 2, BPERIOD = 40;
 export const BEACH_TOP = SHORE + 62;   // z where the dunes start
-export function createBeach(scene: THREE.Scene) {
+export function createBeach(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 1, 0.55).normalize()) {
   const g = new THREE.BufferGeometry();
-  const pos = new Float32Array(BCOLS * SROWS * 3), col = new Float32Array(BCOLS * SROWS * 3), idx: number[] = [];
+  const pos = new Float32Array(BCOLS * SROWS * 3), col = new Float32Array(BCOLS * SROWS * 3), wetA = new Float32Array(BCOLS * SROWS), idx: number[] = [];
   const dry = new THREE.Color(0xeadcbc), wet = new THREE.Color(0xa88f68), dune = new THREE.Color(0xd9c9a2), c = new THREE.Color();
   const per = (x: number) => noise1(((x % BPERIOD) + BPERIOD) % BPERIOD * 0.5) * 0.5 + noise1((((x * 2.3) % BPERIOD) + BPERIOD) % BPERIOD) * 0.5;
   for (let i = 0; i < BCOLS; i++) for (let j = 0; j < SROWS; j++) {
     const x = (i - BCOLS / 2) * BSTEP, u = j / (SROWS - 1);
-    const z = SHORE - 3 + u ** 1.6 * (BEACH_TOP + 30 - SHORE + 3);
+    const z = -1 + u ** 1.6 * (BEACH_TOP + 30 + 1);   // from under the trough (the sea floor you see through the shallows) up to the dunes
     let y = (z - SHORE) * BEACH_SLOPE;                      // under the water too, so the shore line is a clean edge
     if (z > BEACH_TOP) y += (1 - Math.cos(Math.min(1, (z - BEACH_TOP) / 18) * Math.PI)) * 2.4 * (0.7 + 0.6 * per(x + 7));   // dunes
     const o = (i * SROWS + j) * 3; pos[o] = x; pos[o + 1] = y; pos[o + 2] = z;
@@ -203,10 +210,11 @@ export function createBeach(scene: THREE.Scene) {
     else if (z > BEACH_TOP) c.copy(dry).lerp(dune, Math.min(1, (z - BEACH_TOP) / 10));
     else c.copy(dry);
     c.multiplyScalar(0.94 + 0.1 * n); col.set([c.r, c.g, c.b], o);
+    wetA[i * SROWS + j] = z < SHORE + SHEET ? 1 : Math.max(0, 1 - (z - SHORE - SHEET) / 3);   // wet and glassy at the waterline, drying up the beach
   }
   for (let i = 0; i < BCOLS - 1; i++) for (let j = 0; j < SROWS - 1; j++) { const a = i * SROWS + j, b = (i + 1) * SROWS + j; idx.push(a, a + 1, b, b, a + 1, b + 1); }
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
-  const sand = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 }));
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('aWet', new THREE.BufferAttribute(wetA, 1)); g.setIndex(idx); g.computeVertexNormals();
+  const sand = new THREE.Mesh(g, sandMaterial(sunDir));
   sand.receiveShadow = true; sand.frustumCulled = false; scene.add(sand);
   // the swash: a thin glassy sheet over the wet sand whose edge runs up and back, with a line of foam at the top
   const film = new THREE.Mesh(new THREE.PlaneGeometry(BCOLS * BSTEP, 1, 1, 1), new THREE.MeshPhysicalMaterial({ color: 0x7cc4cc, roughness: 0.02, metalness: 0.1, transparent: true, opacity: 0.32, clearcoat: 1, depthWrite: false }));
@@ -260,10 +268,39 @@ function waterMaterial(sunDir: THREE.Vector3) {
   const thin = attribute('aThin', 'float');
   const sss = pow(saturate(dot(V, normalize(L.add(N.mul(0.35))).negate())), 4).mul(thin).mul(1.6);
   const body = vertexColor();
+  // the shallows are clear: you see the rippled sand through them (opacity falls toward the waterline)
+  const clr = attribute('aClear', 'float');
+  mat.transparent = true; mat.opacityNode = float(1).sub(clr.mul(0.62)).add(F.mul(clr).mul(0.5)).min(1);
   mat.colorNode = body.mul(float(1).sub(F));
   mat.emissiveNode = body.mul(0.26).mul(float(1).sub(F))
     .add(refl.mul(F))
     .add(vec3(1.0, 0.97, 0.88).mul(glint))
     .add(vec3(0.12, 0.68, 0.58).mul(sss).add(body.mul(thin.mul(0.18))));
+  return mat;
+}
+
+// wet sand: dry sand is matte; the wet band at the waterline goes glassy, mirrors the sky at a low angle and flares where the
+// low sun hits it (both reference clips' look)
+function sandMaterial(sunDir: THREE.Vector3) {
+  const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+  const wet = attribute('aWet', 'float');
+  const P = positionWorld, V = normalize(cameraPosition.sub(P)), N = normalize(normalWorld);
+  const F = float(0.02).add(float(0.98).mul(pow(float(1).sub(max(dot(N, V), 0)), 5))).min(0.8);
+  const R = reflect(V.negate(), N);
+  const sky = mix(vec3(0.82, 0.9, 0.94), vec3(0.42, 0.66, 0.86), pow(saturate(R.y), 0.5));
+  const L = uniform(sunDir.clone()), H = normalize(L.add(V));
+  const flare = pow(max(dot(N, H), 0), 120).mul(2.2).add(pow(max(dot(N, H), 0), 12).mul(0.25));
+  // sand you can almost feel: wind ripples running along the beach (crests parallel to the shore, bent by noise), finer ripples
+  // on top, and a scatter of dark pebbles and shell bits
+  const bend = mx_noise_float(vec3(P.x.mul(0.15), 0, P.z.mul(0.15))).mul(2.5);
+  const ph = P.z.mul(30).add(bend.mul(3)).add(P.x.mul(3.1)), ph2 = P.z.mul(71).sub(P.x.mul(17)).add(bend.mul(5));
+  const dz = cos(ph).mul(0.09).add(cos(ph2).mul(0.035)).mul(float(1).sub(wet.mul(0.7)));   // ripples about 20 cm apart, finer ones on top
+  const near = saturate(float(1).sub(P.sub(cameraPosition).length().sub(3).div(14)));     // only close by (no stripes in the distance)
+  const Nw = normalize(N.add(vec3(0, 0, dz.negate().mul(near))));
+  mat.normalNode = normalize(cameraViewMatrix.mul(vec4(Nw, 0)).xyz);
+  const peb = step(0.62, mx_noise_float(vec3(P.x.mul(5.5), 1.7, P.z.mul(5.5)))).mul(0.55).add(step(0.7, mx_noise_float(vec3(P.x.mul(17), 3.1, P.z.mul(17)))).mul(0.35));
+  mat.roughnessNode = mix(float(0.95), float(0.16), wet);
+  mat.colorNode = vertexColor().mul(mix(float(1), float(0.72), wet)).mul(float(1).sub(peb.mul(near.mul(0.6).add(0.4)))).mul(float(0.97).add(dz.mul(0.25)));
+  mat.emissiveNode = sky.mul(F).mul(wet).mul(0.9).add(vec3(1.0, 0.95, 0.85).mul(flare).mul(wet));
   return mat;
 }

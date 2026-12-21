@@ -337,11 +337,11 @@ describe('skim', () => {
     expect(snap.gain).toBeGreaterThan(lazy.gain);
     expect(snap.hop).toBe(true);
   });
-  it('board view twist: right stick up + left stick down turns left (up the face), the reverse turns right, in both stances', () => {
+  it('board view: both sticks up turns left (up the face), both down turns right, in both stances', () => {
     for (const goofy of [false, true]) {
       const turn = (ry: number, ly: number) => { const s = onWave(); s.goofy = goofy; s.x = s.curlX + 25; s.sx = 1.3; s.th = 0; const k = boardSticks({ x: 0, y: ly }, { x: 0, y: ry }, goofy); run(s, () => I(k), 0.4); return s.th; };
-      expect(turn(-1, 1)).toBeGreaterThan(0.3);    // left = up the face (th rises)
-      expect(turn(1, -1)).toBeLessThan(-0.3);      // right = down the face
+      expect(turn(-1, -1)).toBeGreaterThan(0.3);   // both up: left = up the face (th rises)
+      expect(turn(1, 1)).toBeLessThan(-0.3);       // both down: right = down the face
       // both sticks toward the nose = weight forward (classic both up)
       const k = boardSticks({ x: goofy ? 1 : -1, y: 0 }, { x: goofy ? 1 : -1, y: 0 }, goofy);
       expect(k.left.y).toBe(-1); expect(k.right.y).toBe(-1);

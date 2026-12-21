@@ -11,7 +11,7 @@ const SIZE = 140, KNOB = 60, R = 46; // px: ring, knob, full deflection
 // a bare footprint (a right foot: big toe on the left, the inside); the left stick shows it mirrored
 const FOOT = (fill: string, mirror = false) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 62'><g fill='${fill}'${mirror ? " transform='translate(40,0) scale(-1,1)'" : ''}><path d='M21 60c-9 0-13-8-13-17 0-8 3-12 3-18 0-6 3-10 10-10s10 5 10 12c0 6-2 9-2 16 0 9-1 17-8 17z'/><circle cx='9.5' cy='10' r='4.4'/><circle cx='16' cy='6' r='3.5'/><circle cx='22' cy='4.6' r='3.1'/><circle cx='27.6' cy='5.8' r='2.8'/><circle cx='32.4' cy='9' r='2.5'/></g></svg>`)}")`;
 
-export function createSkateInput(labels: { push?: string; brake?: string; shoulder?: boolean; feet?: boolean } = {}) {
+export function createSkateInput(labels: { push?: string; brake?: string; shoulder?: boolean; feet?: boolean; reset?: boolean } = {}) {
   const keys = new Set<string>();
   addEventListener('keydown', (e) => { keys.add(e.code); if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
   addEventListener('keyup', (e) => keys.delete(e.code));
@@ -85,6 +85,7 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
     brakeBtn = btn(labels.brake ?? 'BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
     btn('VIEW', 'left:calc(50% - 128px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.view = true; }, () => {});
     if (labels.shoulder !== false) btn('◀▶', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.shoulder = 2; }, () => {});
+    if (labels.reset) btn('RESET', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.respawn = true; }, () => {});
   }
 
   // keys ramp to full over ~3 steps so a key press reads as a flick with a real speed
