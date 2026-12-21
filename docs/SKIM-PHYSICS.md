@@ -125,3 +125,12 @@ Michael (2026-12-21), with a second reference clip (a multiplayer skim game) and
 - **First-person view:** VIEW cycles behind, first person (just ahead of your face, looking down the line over the nose), wide.
 - **Beach and light:** a low afternoon sun out over the sea (backlit lips, glare on the wet sand, shadows toward the beach); a sky dome with a deep blue zenith, a pale horizon haze, soft clouds and the sun's glow; the open sea uses the wave's water material; the wet sand turns glassy (low roughness, sky reflection, sun flare); dry sand has wind ripples about 20 cm apart and scattered pebbles up close; the sea floor runs under the shallows, which are clear and turquoise (you see the sand through them); white wake trails peel off both rails behind the board; rocky outcrops up the beach in Poly Haven's CC0 photo-scanned "Cliff Side" texture, palms along the dunes, dune grass, hazy green hills behind.
 - **Not yet (and why):** photo-real terrain and water at RESSAC's level needs real scanned textures (CC0 sand, rock, foam from Poly Haven / ambientCG) and an engine; Michael asked for Unity or Unreal for the whole game.
+
+## v0.35: one stick layout, and tricks only from a load and flick (Michael, 2026-12-21)
+- Board view (sticks up / down to turn) is removed: both sticks left = turn left, both right = turn right, in both stances.
+- `readLoad` in src/surf/sim.ts is the only way into a trick: BOTH sticks past 0.6 the same way (down = tail, forward = nose), held
+  0.12 s, then a flick within 0.2 s. Straight = pop, front foot out = flip, back foot out = shove-it, opposite ways = both; forward
+  load = nollie (feet swap jobs). Both feet to the same side is a turn. One stick, a slow return, a pump or a lift does nothing.
+- Unlike Skater XL, letting go of a loaded stick does not pop: on glass a thumb lifts all the time.
+- 60 ms wait after the first foot flicks, to see what the other one does. Also works in the air, for a flip after the lip.
+- Tests: src/surf/flick.test.ts (sloppy thumbs, 60 and 30 updates a second) and "tricks: load both feet, then flick".

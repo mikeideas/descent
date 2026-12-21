@@ -15,7 +15,7 @@
 //   RUN (the push button) sprints on the beach; STALL (the brake button) drags the back hand; on the beach it is DROP
 // The rider is a Skater (../skate/sim.ts) with extra fields, so the skate body motion and rider pose run on it unchanged.
 import { newSkater, G, type Skater, type SkateInput } from '../skate/sim';
-import { stepTricks, stanceSticks, leanInput, startAir, type TrickEvent, type TrickInput, type Stick } from '../skate/tricks';
+import { stepTricks, flickTrick, stanceSticks, leanInput, startAir, type TrickEvent, type TrickInput, type Stick } from '../skate/tricks';
 import { radiusAt, peelAt, barrelK, pocketK, pushK, sTop, facePoint, surfaceAt, SHORE, SHEET, PEEL } from './wave';
 
 export const SP = {
@@ -128,7 +128,7 @@ export interface Surfer extends Skater {
   bS: number; bX: number; bV: number; bY: number; bZ: number;   // the dropped board, while it is not under the feet
   dropT: number; dropSurf: 'face' | 'water' | 'sheet' | 'sand';   // where the board landed when you threw it
   prevBrake: boolean; prevPush: boolean;
-  gateN: boolean; gateT: boolean;   // a stick's up/down is live for the trick reader (see gateSticks)
+  load: LoadState;   // both feet loaded (both sticks down, or both forward), waiting for the flick
   outT: number;      // seconds since the ride ended
   rideScore: number; bestRide: number;
   hint: string;
@@ -140,7 +140,7 @@ export function newSurfer(goofy = false): Surfer {
   Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
     spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpFA: newPump(), flickT: 99, flickHop: 0, foreAft: 0, prevRaw: 0, pumpQ: 0, pumpOn: 0, steerAvg: 0, push: 0, catchT: 99, tapT: 9, carveSeg: 0, carveHi: 0, carveLo: 0, carveT: 99, railGrab: false, railT: 0, chain: [], chainPts: 0, chainT: 0, banked: null, skimDist: 0, waveDist: 0, beatT: 0, tapRate: '', tapRateT: 99, held: 0,
-    runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, gateN: false, gateT: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
+    runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, load: newLoad(), outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
   startRun(s, 0);
   return s;
 }
@@ -215,35 +215,6 @@ function rideOver(s: Surfer, why: string) {
   s.last = { name: s.rideScore > 0 ? `${why}: ${s.rideScore} pts` : why, points: 0, t: 0 };
 }
 
-/** Board view: each stick is its foot as you see it looking down at the board while you ride: the nose off to the screen's
- *  left (regular) or right (goofy), your toes pointing up the screen, your heels down. Converted to the classic layout the
- *  sim reads (up = toward the nose, sideways = toes / heels), so in board view: both sticks up = lean on your toes, apart
- *  left and right = feet spread toward the nose and tail, the back stick pushed toward the tail and let go = pop. */
-export function boardView(v: Stick, goofy: boolean): Stick {
-  const sg = goofy ? -1 : 1;
-  const nose = v.x * sg, toe = -v.y;   // stance space: y negative = toward the nose, x positive = toes
-  return { x: toe * sg, y: nose };     // back to a raw stick (stanceSticks mirrors x for goofy)
-}
-
-/** Board view as Michael rides it (2026-12-21): the sticks are your feet seen looking down at the board (nose to the screen's
- *  left for regular, right for goofy, toes up the screen). You TURN with both feet: both sticks up turns left (up the face),
- *  both down turns right (down the face), in either stance; twisting them opposite ways (one up, one down) swings the board
- *  sideways (hydroplane).
- *  Both sticks toward the nose = weight forward (nose down, faster), toward the tail = nose up (slower); sticks apart left and
- *  right = a wider stance; one stick on its own up or down (the front foot's flick) = a flip. Converted to the classic sticks the sim reads (up = toward the nose, the same
- *  way sideways = carve, opposite ways sideways = slide), so every move and its tuning stay the same. Physical sticks in. */
-export function boardSticks(L: Stick, R: Stick, goofy: boolean): { left: Stick; right: Stick } {
-  const toward = goofy ? -1 : 1;                                    // classic up (toward the nose) from a stick's left/right
-  const opp = Math.sign(L.y) === -Math.sign(R.y) ? Math.min(Math.abs(L.y), Math.abs(R.y)) : 0;
-  const twist = opp * Math.sign(R.y);                                // right stick up (negative y) = turn left (negative)
-  const same = Math.sign(L.y) === Math.sign(R.y) ? Math.min(Math.abs(L.y), Math.abs(R.y)) * Math.sign(L.y) : 0;
-  const resL = L.y - (Math.sign(L.y) === -Math.sign(R.y) ? -twist : same), resR = R.y - (Math.sign(L.y) === -Math.sign(R.y) ? twist : same);
-  return {
-    left: { x: same - twist - resL, y: L.x * toward },     // both up (negative) = turn left; the twist = a slide
-    right: { x: same + twist - resR, y: R.x * toward },
-  };
-}
-
 /** The stance sticks, split into what the skim moves read and what the skate trick reader sees.
  *  spread: sticks apart up and down (one up, one down); slide: sticks apart sideways (+ = tail stick toe side, nose stick heel
  *  side: pushed away from each other). The trick reader gets the sticks with the spread and the slide taken out, so holding a
@@ -255,26 +226,66 @@ export function skimSticks(nose: Stick, tail: Stick) {
   return { spread: opY, slide: opX * Math.sign(tail.x), nose: strip(nose), tail: strip(tail) };
 }
 
-/** What the skate trick reader is allowed to see, so carving and pumping never set off a trick by accident:
- *  - both sticks the same way sideways is a carve (or a spin in the air): it goes to the reader as a turn, and their sideways
- *    travel is hidden, so a fast carve or pump swing is never read as a flick;
- *  - a stick's up/down only counts once it is pushed deliberately: nearly straight down or up (past 0.8, within about 25
- *    degrees of vertical). It then stays live until it comes back near centre, so letting go of a real setup still pops,
- *    but a thumb that arcs down as it carves, or lifts off mid-carve, does not. */
-export function gateSticks(s: { gateN: boolean; gateT: boolean }, nose: Stick, tail: Stick, turn: number) {
-  const deliberate = (v: Stick) => Math.abs(v.y) > 0.8 && Math.abs(v.x) < 0.45 * Math.abs(v.y);
-  s.gateN = s.gateN ? Math.abs(nose.y) > 0.25 : deliberate(nose);
-  s.gateT = s.gateT ? Math.abs(tail.y) > 0.25 : deliberate(tail);
-  const same = Math.sign(nose.x) === Math.sign(tail.x) && Math.min(Math.abs(nose.x), Math.abs(tail.x)) > 0.25;
-  const stickTurn = same ? Math.sign(nose.x) * Math.min(1, Math.min(Math.abs(nose.x), Math.abs(tail.x)) * 1.15) : 0;
-  // both sticks forward together = weight on the nose, both back = nose up (slow): weight, not a pop or nollie setup
-  const sameY = Math.sign(nose.y) === Math.sign(tail.y) && Math.min(Math.abs(nose.y), Math.abs(tail.y)) > 0.3;
-  if (sameY) { s.gateN = false; s.gateT = false; }
-  return {
-    nose: { x: same ? 0 : nose.x, y: s.gateN ? nose.y : 0 },
-    tail: { x: same ? 0 : tail.x, y: s.gateT ? tail.y : 0 },
-    turn: Math.abs(turn) > 0.1 ? turn : stickTurn,
+/** Both sticks the same way sideways = the turn (a spin in the air); the triggers win when they are used. */
+export function stickTurn(nose: Stick, tail: Stick, turn: number): number {
+  if (Math.abs(turn) > 0.1) return turn;
+  const a = Math.abs(nose.x), b = Math.abs(tail.x);
+  return Math.sign(nose.x) === Math.sign(tail.x) && Math.min(a, b) > 0.25 ? Math.sign(nose.x) * Math.min(1, Math.min(a, b) * 1.15) : 0;
+}
+
+export const LOAD = {
+  IN: 0.6,        // both sticks past this, nearly straight, to load
+  HOLD: 0.12,     // s both must be held there
+  FRESH: 0.2,     // s the load lasts once a stick leaves it: the flick has to come now
+  STEPS: 6,       // a flick is measured over this many steps (0.1 s)
+  STRAIGHT: 1.25, // stick travel in that time for a flick straight across
+  SIDE: 0.8,      // and for a flick out to the side
+  GATHER: 0.06,   // s after the first foot flicks to see what the other one does
+};
+export interface LoadState { dir: number; held: number; left: number; gather: number; still: number; hist: { n: Stick; t: Stick }[]; n: Flicked; t: Flicked; speed: number }
+interface Flicked { side: number; straight: boolean }
+export interface FlickMove { nollie: boolean; power: number; flip: number; shuv: number; speed: number }
+export const newLoad = (): LoadState => ({ dir: 0, held: 0, left: 0, gather: 0, still: 0, hist: [], n: { side: 0, straight: false }, t: { side: 0, straight: false }, speed: 0 });
+/** Loaded and waiting for the flick. */
+export const loaded = (l: LoadState) => l.dir !== 0 && l.held >= LOAD.HOLD;
+
+/** The one way into a trick (Skater XL's crouch and flick, on both feet): load BOTH sticks, both down (weight on the tail) or
+ *  both forward (weight on the nose), hold a beat, then flick. What each foot does in the flick picks the trick:
+ *  - straight across (one or both) = a plain pop; the front foot out to the side = a flip; the back foot out to the side = a
+ *    shove-it; both, opposite ways = both at once. Loaded forward, the feet swap jobs (nollie).
+ *  - both feet to the SAME side is a turn, never a trick. One stick alone, a slow return, a pump, or lifting the thumbs off
+ *    never does anything. */
+export function readLoad(l: LoadState, nose: Stick, tail: Stick, dt: number): FlickMove | null {
+  l.hist.push({ n: { ...nose }, t: { ...tail } }); if (l.hist.length > LOAD.STEPS + 1) l.hist.shift();
+  const clear = () => { l.dir = 0; l.held = 0; l.left = 0; l.gather = 0; l.speed = 0; l.n = { side: 0, straight: false }; l.t = { side: 0, straight: false }; };
+  const down = (v: Stick, d: number) => v.y * d > LOAD.IN && Math.abs(v.x) < 0.5 * Math.abs(v.y);
+  const d = down(nose, 1) && down(tail, 1) ? 1 : down(nose, -1) && down(tail, -1) ? -1 : 0;
+  // both thumbs off the glass: the load is gone (a flick only passes through the middle)
+  l.still = Math.hypot(nose.x, nose.y) < 0.1 && Math.hypot(tail.x, tail.y) < 0.1 ? l.still + 1 : 0;
+  if (l.still >= 3) { clear(); return null; }
+  if (d && d === l.dir) { l.held += dt; l.left = LOAD.FRESH; l.gather = 0; return null; }
+  if (!loaded(l)) { clear(); if (d) { l.dir = d; l.held = dt; l.left = LOAD.FRESH; } return null; }
+  const from = l.hist[0], was = l.dir;
+  const look = (v: Stick, v0: Stick, f: Flicked) => {
+    const dx = v.x - v0.x, dy = v.y - v0.y, D = Math.hypot(dx, dy);
+    if (D > LOAD.SIDE && Math.abs(v.x) > 0.55 && Math.abs(v.x) > 0.6 * Math.abs(v.y) && Math.abs(dx) > 0.5) f.side = Math.sign(v.x);
+    else if (D > LOAD.STRAIGHT && v.y * was < -0.35) f.straight = true;
+    else return;
+    l.speed = Math.max(l.speed, D / (LOAD.STEPS * dt));
   };
+  look(nose, from.n, l.n); look(tail, from.t, l.t);
+  const any = l.n.side || l.t.side || l.n.straight || l.t.straight;
+  if (any) {
+    l.gather += dt;
+    if (l.gather < LOAD.GATHER) return null;
+    const { n, t, speed } = l; clear(); l.hist.length = 0;
+    if (n.side && n.side === t.side) return null;   // both the same way: that is a turn
+    const nollie = was < 0, flipF = nollie ? t : n, popF = nollie ? n : t;
+    // heel side = kickflip / backside shove-it, toe side = heelflip / frontside (stance space, so it holds for goofy)
+    return { nollie, power: clamp((speed - 9) / 9), flip: -flipF.side, shuv: -popF.side, speed: Math.max(8, speed) };
+  }
+  l.left -= dt; if (l.left <= 0) clear();
+  return null;
 }
 
 /** The pump reader: both sticks swung from side to side together. Each swing that reaches the far side and turns back scores a
@@ -320,8 +331,10 @@ export function readPump(p: PumpState, nose: Stick, tail: Stick, dt: number): nu
 export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[] {
   const raw = stanceSticks(inp.left, inp.right, inp.turn, s.goofy);
   const sk = skimSticks(raw.nose, raw.tail);
-  const g = gateSticks(s, sk.nose, sk.tail, raw.turn ?? 0);
-  const tin = { nose: g.nose, tail: g.tail, turn: g.turn, grabL: s.goofy ? inp.grabR : inp.grabL, grabR: s.goofy ? inp.grabL : inp.grabR };
+  const turn = stickTurn(sk.nose, sk.tail, raw.turn ?? 0), airborne = s.mode === 'hop' || s.mode === 'launch', none = { x: 0, y: 0 };
+  // on the water the skate reader sees no sticks at all (tricks only come from the load and flick below); in the air they tweak the board
+  const air = (v: Stick) => airborne ? { x: turn ? 0 : v.x, y: v.y } : none;
+  const tin = { nose: air(sk.nose), tail: air(sk.tail), turn, grabL: s.goofy ? inp.grabR : inp.grabL, grabR: s.goofy ? inp.grabL : inp.grabR };
   const sg = s.goofy ? -1 : 1;
   const brakeEdge = inp.brake && !s.prevBrake; s.prevBrake = inp.brake;
   const pushEdge = inp.push && !s.prevPush; s.prevPush = inp.push;
@@ -329,8 +342,10 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   if (s.last) s.last.t += dt;
   s.R = radiusAt(s.x); s.d = s.x - s.curlX;
   s.surface = surfaceAt(s.sx);
+  if (s.tricks.phase === 'setup') s.tricks.phase = 'ride';   // (set below while loaded, for the crouch only)
 
   if (s.bailT > 0) {
+    s.load = newLoad();
     s.bailT -= dt;
     if (s.sx > -SHORE) s.x += peelAt(s.curlX) * 0.7 * dt;   // tumbling in the foam, carried along
     if (s.bailT <= 0) {
@@ -375,7 +390,12 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   s.prevRaw = rawSteer;
   s.steerAvg += (rawSteer - s.steerAvg) * Math.min(1, dt / 0.3);
   s.steer = s.steerAvg + (rawSteer - s.steerAvg) * (1 - 0.5 * s.pumpOn);
+  const move = readLoad(s.load, raw.nose, raw.tail, dt);
   const ev = stepTricks(s.tricks, tin, s.mode === 'face', dt);
+  s.tricks.last = { nose: { ...raw.nose }, tail: { ...raw.tail } };   // where the feet are drawn
+  if (move && s.mode === 'face') { flickTrick(s.tricks, move); ev.push({ kind: 'pop', power: move.power, nollie: move.nollie }); }
+  else if (move && airborne && s.tricks.caught && (move.flip || move.shuv)) flickTrick(s.tricks, move);   // a flip after you leave the lip
+  else if (s.mode === 'face' && s.tricks.phase === 'ride' && loaded(s.load)) s.tricks.phase = 'setup';   // knees bent, arms back
   for (const e of ev) if (e.kind === 'pop' && s.mode === 'face') {
     const up = s.V * Math.sin(s.th);
     if (s.sx > top * 0.72 && up > 1.5 && bk < 0.55) launch(s, up * SP.LAUNCH + 1.6 + 1.2 * e.power);
@@ -602,7 +622,8 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
  *  then drop the board flat a stride ahead on the wet sand and step on. */
 function stepRun(s: Surfer, inp: SkateInput, tin: TrickInput, brakeEdge: boolean, tap: boolean, dt: number): TrickEvent[] {
   const sg = s.goofy ? -1 : 1;
-  const ev = stepTricks(s.tricks, tin, true, dt);
+  const flicked = readLoad(s.load, inp.left, inp.right, dt);
+  stepTricks(s.tricks, tin, true, dt);
   const f = facePoint(s.sx, s.R);
   if (s.mode === 'run') {
     // standing at the top, not yet off: the wave waits for you (the run's timing starts when you do)
@@ -623,8 +644,7 @@ function stepRun(s: Surfer, inp: SkateInput, tin: TrickInput, brakeEdge: boolean
     s.runPhase = (s.runPhase + dt * (0.6 + s.V * 0.13)) % 1;
     // into the water on foot: wading kills the run
     if (s.surface === 'water') { s.V = Math.max(0, s.V - 9 * dt); if (-s.sx < SHORE - 2.5 || s.V < 0.5) { rideOver(s, 'Ran into the water'); place(s); return []; } }
-    const pop = ev.some((e) => e.kind === 'pop');
-    if ((pop || brakeEdge || inp.pushL) && s.V > 0.5) {
+    if ((flicked || brakeEdge || inp.pushL) && s.V > 0.5) {
       // the drop: the board goes down flat a stride ahead, a touch faster than you, and you step on
       s.mode = 'drop'; s.dropT = 0;
       s.bS = s.sx + SP.DROP_AHEAD * Math.sin(s.th); s.bX = s.x + SP.DROP_AHEAD * Math.cos(s.th); s.bV = s.V * 1.04; s.dropSurf = surfaceAt(s.bS);

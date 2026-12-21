@@ -11,7 +11,7 @@ import { createSkateInput } from '../skate/input';
 import { newMotion, stepMotion, type MotionEvent } from '../skate/motion';
 import { createSound } from '../skate/sound';
 import type { SkateInput } from '../skate/sim';
-import { newSurfer, stepSurfer, startRun, place, boardSticks, chainMult, SP } from './sim';
+import { newSurfer, stepSurfer, startRun, place, loaded, chainMult, SP } from './sim';
 import { createWave, createBeach } from './waveMesh';
 import { createProps } from './props';
 import { makeSkimboard, SKIM } from './skimboard';
@@ -129,7 +129,6 @@ const panel = css(document.createElement('div'), 'position:fixed;inset:0;display
 const card = css(document.createElement('div'), 'width:min(480px,92vw);max-height:88vh;overflow:auto;padding:20px;border-radius:16px;background:#f2f5f4;color:#10222a;font:14px/1.5 system-ui');
 panel.appendChild(card); document.body.append(menuBtn, panel);
 let menuOpen = false;
-let sticks: 'board' | 'classic' = localStorage.getItem('descent.sticks') === 'classic' ? 'classic' : 'board';   // board view by default (Michael, 2026-12-21)
 const paintMenu = () => {
   const fr = settings.goofy ? 'right' : 'left', bk = settings.goofy ? 'left' : 'right';
   const b = (on: boolean) => `flex:1;padding:11px 0;border-radius:10px;font:800 13px system-ui;border:1.5px solid #10222a;background:${on ? '#10222a' : 'transparent'};color:${on ? '#f2f5f4' : '#10222a'}`;
@@ -137,16 +136,12 @@ const paintMenu = () => {
   <div style="opacity:.7;margin-bottom:12px">Run down the beach, drop the board on the wet sand, skim out and get barrelled by a shorebreak that never ends.</div>
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STANCE</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular (left foot forward)</button><button id="st-g" style="${b(settings.goofy)}">Goofy (right foot forward)</button></div>
-  <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STICKS</div>
-  <div style="display:flex;gap:8px;margin-bottom:8px"><button id="sk-b" style="${b(sticks === 'board')}">Board view (looking down)</button><button id="sk-c" style="${b(sticks === 'classic')}">Classic (up = nose)</button></div>
-  <div style="opacity:.75;margin-bottom:12px">${sticks === 'board'
-    ? `Board view: each stick is your foot as you see it looking down at the board. The nose is to the ${settings.goofy ? 'right' : 'left'}, your toes point up the screen. <b>Turn</b>: both sticks up turns left (up the face), both down turns right (down the face). <b>Weight</b>: both sticks toward the nose = nose down, faster; toward the tail = nose up, slower. <b>Spread your feet</b>: sticks apart left and right. <b>Hydroplane sideways</b>: twist them, one up and one down. <b>Pump</b>: both sticks up and down in rhythm, or both toward the nose and back (hop, hop, hop). <b>Pop</b>: back stick toward the tail, let go. <b>Flip</b>: flick the front stick up or down on its own.`
-    : `Classic: up on a stick = toward the nose, sideways = toes / heels (the skate game's layout).`}</div>
-  <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. The moves below are written in Classic terms; in board view use the mapping above.</div>
+  <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. Up = toward the nose, down = toward the tail.</div>
+  <div><b>Turn</b>: both sticks left = turn left, both sticks right = turn right${input.touch ? '' : ' (or LT / RT, Q / E)'}. A turn is never a trick.</div>
+  <div><b>Tricks</b>: load both feet, then flick. <b>Load</b>: both sticks down (weight on the tail) or both forward (nose), hold a beat until it says LOADED. <b>Flick</b>: both straight across = pop; ${fr} stick out to the side = flip; ${bk} stick out to the side = shove-it; both, opposite ways = flip and shove-it together. Loaded forward the feet swap jobs. It works in the air off the lip too. One stick alone, or lifting your thumbs, does nothing.</div>
   <div><b>Run</b>: hold RUN (pad A, Space) for a steady run; <b>tap RUN fast to sprint</b> (each tap is a harder stride: that is how you catch the wave). Or step each stick up in turn. Either stick sideways steers.</div>
-  <div><b>Drop</b>: on the dark wet sand, DROP (pad B, X), or pop (${bk} stick down, let it snap back). Dry sand stops the board dead; too late and you are wading.</div>
-  <div><b>Carve</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, Q / E)'}.</div>
-  <div><b>Weight</b>: both sticks <b>forward</b> = nose down, you run a little faster; both <b>back</b> = nose up, you slow down. (A pop is the back stick down on its own.)</div>
+  <div><b>Drop</b>: on the dark wet sand, DROP (pad B, X), or load both sticks down and flick them up. Dry sand stops the board dead; too late and you are wading.</div>
+  <div><b>Weight</b>: both sticks <b>forward</b> = nose down, you run a little faster; both <b>back</b> = nose up, you slow down. (Flick out of it and it is a trick.)</div>
   <div><b>Pump with your feet</b>: both sticks forward then both back, in rhythm (hop, hop, hop), or side to side; one foot leading the other a touch (the snake) is the best.</div>
   <div><b>Build speed on the face</b> (goofy backside: left is up the face): carve right down the face, and right at the arch of the bottom turn <b>flick both sticks left</b>, front foot a touch before the back. You hop back up the face with extra speed (FLICK HOP). Carve down again a little slower, and repeat.</div>
   <div><b>Wide stance</b>: sticks apart up and down (front foot up, back foot down). Steadier, and the board can go fully sideways.</div>
@@ -155,14 +150,12 @@ const paintMenu = () => {
   <div><b>Pump</b>: <b>hold PUMP</b> and you pump on every beat for you. For more speed, <b>tap PUMP when it glows</b> (about twice a second): PERFECT and GOOD taps beat holding; mashing does nothing. Or swing the sticks left and right together, about two swings a second, in time (both thumbs together count most). Each good pump adds up to 13% speed, most when you are low on the face or heading down it (pumping while you climb is worth half). The PUMP bar lights and the phone buzzes on each one. PACE shows your speed against the wave: under 1.0x the curl is catching you. Pumping tops out at about 1.35x, so stall to sit back in the barrel.</div>
   <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper. <b>Rail grab</b>: hold GRAB on the wave and your back hand grabs the rail: it holds you tight to the face (you slide less, turn sharper) and a barrel ridden holding it scores 40% more.</div>
   <div><b>Carve for speed</b>: S-turns up and down the face pump too. Each turn at the bottom after a real drop presses speed out of the wave (CARVE PUMP); big turns can carry you out of the barrel and ahead of the wave. <b>Snake pump</b>: swing one stick and let the other follow a beat later, like your weight rolling from the front foot to the back: the best pump there is.</div>
-  <div style="margin-bottom:14px"><b>Air</b>: pop = push the ${bk} stick <i>straight</i> down and let go (carving never pops). In the air, flick the ${fr} stick on its own for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
+  <div style="margin-bottom:14px"><b>Air</b>: both sticks the same way spins you; load and flick for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the beach</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#st-g')!.onclick = () => { saveSettings({ goofy: true }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#close')!.onclick = () => setMenu(false);
-  card.querySelector<HTMLButtonElement>('#sk-b')!.onclick = () => { sticks = 'board'; try { localStorage.setItem('descent.sticks', 'board'); } catch { /* */ } paintMenu(); };
-  card.querySelector<HTMLButtonElement>('#sk-c')!.onclick = () => { sticks = 'classic'; try { localStorage.setItem('descent.sticks', 'classic'); } catch { /* */ } paintMenu(); };
 };
 const setMenu = (o: boolean) => { menuOpen = o; panel.style.display = o ? 'flex' : 'none'; if (o) paintMenu(); };
 menuBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); setMenu(!menuOpen); });
@@ -190,9 +183,7 @@ function step(dt: number) {
   if (e.respawn) startRun(s, s.curlX);
   if (menuOpen || paused) return;
   const raw = override ?? input.read();
-  // board view (the default): on the board the sticks are your feet as you see them looking down; on the beach they stay plain
-  const onBoardNow = s.mode === 'face' || s.mode === 'hop' || s.mode === 'launch';
-  const inp = !override && sticks === 'board' && onBoardNow ? { ...raw, ...boardSticks(raw.left, raw.right, s.goofy) } : raw;
+  const inp = raw;
   const wasGround = s.grounded, wasBail = s.bailT > 0, wasMode = s.mode;
   const ev = stepSurfer(s, inp, dt);
   const mev: MotionEvent[] = [];
@@ -284,17 +275,17 @@ function callout(name: string): { text: string; col: string } | null {
   return { text: name.toUpperCase() + '!', col: G };
 }
 
-/** The controls for what you are doing right now (board view or classic wording). */
+/** The controls for what you are doing right now. */
 function contextHint(): string {
-  const t = input.touch, bv = sticks === 'board';
+  const t = input.touch;
   const RUN = t ? 'RUN' : 'Space', DROP = t ? 'DROP' : 'X', PUMP = t ? 'PUMP' : 'Space', STALL = t ? 'STALL' : 'X', GRAB = t ? 'GRAB' : 'U / O';
-  if (s.mode === 'run') return `${RUN}: tap fast to sprint · either stick steers · ${DROP} (or pop) on the wet sand`;
+  if (s.mode === 'run') return `${RUN}: tap fast to sprint · either stick steers · ${DROP} on the wet sand`;
   if (s.mode === 'swim') return `Wading out to your board · hold ${RUN} to hurry`;
   if (s.mode === 'out' || s.mode === 'drop' || s.bailT > 0) return '';
-  if (s.mode === 'hop' || s.mode === 'launch') return `Spin: ${bv ? 'both sticks up / down' : 'both sticks sideways'} · flick the front stick: flip · ${GRAB}: grab`;
-  const lean = bv ? 'both sticks up = turn left, both down = turn right' : 'both sticks sideways: carve';
+  if (s.mode === 'hop' || s.mode === 'launch') return `Spin: both sticks sideways · flip: both down, flick one out · ${GRAB}: grab`;
+  const lean = 'both sticks left / right = turn';
   if (s.sx < 0) return `${lean} · aim for the face just ahead of the curl · ${PUMP} keeps your speed`;
-  return `Carve up and down the face to pump speed (${lean}) · ${PUMP}: hold, or tap with the glow · ${STALL} slows · ${GRAB}: rail grab · pop: back stick ${bv ? 'to the tail' : 'down'}, let go`;
+  return `${lean} · trick: both sticks down, then flick · ${PUMP} for speed · ${STALL} slows · ${GRAB}: rail grab`;
 }
 
 function render() {
@@ -497,6 +488,7 @@ function render() {
   rateEl.textContent = flickFlash < 0.5 ? 'FLICK HOP' : carveNow ? 'CARVE PUMP' : snakeNow ? 'SNAKE PUMP' : s.tapRate === 'Hold' ? 'AUTO PUMP' : s.tapRate.toUpperCase();
   rateEl.style.opacity = (s.tapRateT < 0.45 || snakeNow || carveNow) && !onFoot ? '1' : '0';
   rateEl.style.color = carveNow || snakeNow ? '#7ff0e0' : s.tapRate === 'Perfect' ? '#7ff0e0' : s.tapRate === 'Good' || s.tapRate === 'Hold' ? '#ffffff' : '#ffb08a';
+  if (s.mode === 'face' && loaded(s.load)) { rateEl.textContent = 'LOADED: FLICK'; rateEl.style.opacity = '1'; rateEl.style.color = '#ffd34d'; }
   // the first few rides: say how to pump as you reach the wave
   const onFaceNow = s.mode === 'face' && s.sx > 0;
   if (onFaceNow && !wasOnFace && pumpTips < 4) { tipT = 0; pumpTips++; try { localStorage.setItem('descent.pumptips', String(pumpTips)); } catch { /* */ } }

@@ -233,6 +233,18 @@ export function startAir(st: TrickState) {
   st.flip = st.flipTarget = st.shuv = st.shuvTarget = 0; st.spin = 0; st.spinVel = 0; st.caught = st.caughtL = st.caughtR = true; st.grab = ''; st.grabT = 0;
 }
 
+/** Start a trick decided somewhere else (the skim game's load-and-flick reader): the board leaves the feet with this flip and scoop.
+ *  In the air already, it adds to what the board has done, so a flip can follow a launch off the lip. */
+export function flickTrick(st: TrickState, k: { nollie: boolean; power: number; flip: number; shuv: number; speed: number }) {
+  if (st.phase !== 'air') {
+    st.phase = 'air'; st.airT = 0; st.flip = st.flipTarget = st.shuv = st.shuvTarget = 0; st.spin = 0; st.spinVel = 0;
+    st.grab = ''; st.grabT = 0; st.tweak = { pitch: 0, roll: 0, shifty: 0 };
+  }
+  st.nollie = k.nollie; st.strength = k.power; st.window = 0; st.flipSeen = true; st.preFlick = null; st.windUp = 0;
+  st.flipRate = flipRateOf(k.speed); st.flipTarget = Math.round(st.flip) + k.flip; st.shuvTarget = Math.round(st.shuv) + k.shuv;
+  st.caught = st.caughtL = st.caughtR = !k.flip && !k.shuv;
+}
+
 /** Skater XL stance mapping: each stick is the foot on its side. Regular: left stick = nose foot, right = tail foot. Goofy: right stick
  *  = nose foot, left = tail foot, mirrored across (and the triggers too) so the same outward flick is a kickflip in either stance. */
 export function stanceSticks(left: Stick, right: Stick, turn: number, goofy: boolean): TrickInput {

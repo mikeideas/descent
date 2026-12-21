@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newSurfer, stepSurfer, respawn, skimSticks, readPump, newPump, boardView, boardSticks, chainMult, SP, type Surfer, type PumpState } from './sim';
+import { newSurfer, stepSurfer, respawn, skimSticks, readPump, newPump, readLoad, newLoad, chainMult, SP, type Surfer, type PumpState } from './sim';
 import { sTop, barrelK, spanAt, profilePoint, facePoint, peelAt, SHORE, SHEET } from './wave';
 import type { SkateInput } from '../skate/sim';
 
@@ -52,16 +52,6 @@ describe('surf sim', () => {
     const s = onWave(); s.x = s.curlX + 7; s.th = 1.0; s.V = 10;
     run(s, () => I({ turn: -1 }), 1.5);
     expect(s.wipe).toMatch(/lip|Caught|Closed/);
-  });
-  it('a pop on the face hops and lands; a flick in the hop is a flip trick', () => {
-    const s = onWave();
-    const seq: SkateInput[] = [];
-    for (let i = 0; i < 12; i++) seq.push(I({ right: { x: 0, y: 1 } }));   // back stick down: set up
-    seq.push(I({ right: { x: 0, y: 0 } }));                                // release: pop
-    for (let i = 0; i < 3; i++) seq.push(I({ left: { x: -0.4 * (i + 1), y: -0.2 } }));   // flick the front stick out
-    let i = 0; const ev = run(s, () => seq[i++] ?? I(), 2);
-    expect(ev.some((e) => e.kind === 'pop')).toBe(true);
-    expect(ev.some((e) => e.kind === 'land' || e.kind === 'bail')).toBe(true);
   });
 });
 
@@ -180,24 +170,6 @@ describe('skim', () => {
     expect(tapped.top).toBeGreaterThan(SP.RUN_MAX - 0.3);
     expect(tapped.t).toBeLessThan(held.t - 0.5);
   });
-  it('a carve with a thumb that arcs down, or lifts off mid-carve, never pops; a straight-down setup released still pops and a lone flick flips', () => {
-    const carve = onWave(); carve.x = carve.curlX + 14; carve.sx = 1.2;
-    const seq: SkateInput[] = [];
-    for (let i = 0; i < 20; i++) seq.push(I({ left: { x: 0.75, y: 0.6 }, right: { x: 0.75, y: 0.6 } }));   // carving, thumbs arcing down hard
-    seq.push(I());                                                                                       // both thumbs lift off at once
-    for (let i = 0; i < 20; i++) seq.push(I({ left: { x: -0.7, y: -0.65 }, right: { x: -0.7, y: 0.7 } }));
-    seq.push(I());
-    let i = 0; const ev = run(carve, () => seq[i++] ?? I(), 1.5);
-    expect(ev.some((e) => e.kind === 'pop')).toBe(false);
-    const trick = onWave(); trick.x = trick.curlX + 30; trick.sx = 1.0;
-    const t2: SkateInput[] = [];
-    for (let k = 0; k < 12; k++) t2.push(I({ right: { x: 0.1, y: 1 } }));          // back stick straight down
-    t2.push(I());                                                                   // let go: pop
-    for (let k = 0; k < 3; k++) t2.push(I({ left: { x: -0.4 * (k + 1), y: -0.2 } }));   // flick the front stick alone
-    let j = 0; const e2 = run(trick, () => t2[j++] ?? I(), 2);
-    expect(e2.some((e) => e.kind === 'pop')).toBe(true);
-    expect(e2.some((e) => e.kind === 'land' && /flip/i.test(e.name))).toBe(true);
-  });
   it('tapping PUMP in rhythm speeds you up as well as stick pumping does', () => {
     const ride = (mode: 'none' | 'tap' | 'stick') => {
       const s = onWave(); s.x = s.curlX + 14; s.V = 7; s.sx = 1.3; let t = 0;
@@ -266,20 +238,6 @@ describe('skim', () => {
     expect(grabbed.name).toMatch(/Rail-grab/);
     expect(grabbed.pts).toBeGreaterThan(plain.pts);
   });
-  it('board view: the sticks are the feet seen looking down (nose to the side, toes up), the same moves as classic', () => {
-    for (const goofy of [false, true]) {
-      const noseSide = goofy ? 1 : -1;
-      // toes up = classic toe side; toward the nose (screen left regular / right goofy) = classic up
-      const toe = boardView({ x: 0, y: -1 }, goofy), nose = boardView({ x: noseSide, y: 0 }, goofy);
-      expect(nose.x + 0).toBe(0); expect(nose.y).toBe(-1);
-      expect(Math.abs(toe.x)).toBe(1); expect(toe.y === 0).toBe(true);
-      // both sticks up in board view carves the same way as both sticks to the toe side in classic
-      const a = onWave(), b = onWave(); a.goofy = b.goofy = goofy;
-      run(a, () => I({ left: boardView({ x: 0, y: -0.8 }, goofy), right: boardView({ x: 0, y: -0.8 }, goofy) }), 0.5);
-      run(b, () => I({ left: { x: 0.8 * (goofy ? -1 : 1), y: 0 }, right: { x: 0.8 * (goofy ? -1 : 1), y: 0 } }), 0.5);
-      expect(Math.abs(a.th - b.th)).toBeLessThan(1e-9);
-    }
-  });
   it('moves chain into a combo that banks after 3 s with its multiplier; a wipeout loses the bonus', () => {
     const s = onWave(); s.x = s.curlX + 30; s.sx = 1.2; s.V = 9;
     const before = s.score;
@@ -337,14 +295,54 @@ describe('skim', () => {
     expect(snap.gain).toBeGreaterThan(lazy.gain);
     expect(snap.hop).toBe(true);
   });
-  it('board view: both sticks up turns left (up the face), both down turns right, in both stances', () => {
+  it('both sticks left turns left (up the face), both right turns right, in both stances', () => {
     for (const goofy of [false, true]) {
-      const turn = (ry: number, ly: number) => { const s = onWave(); s.goofy = goofy; s.x = s.curlX + 25; s.sx = 1.3; s.th = 0; const k = boardSticks({ x: 0, y: ly }, { x: 0, y: ry }, goofy); run(s, () => I(k), 0.4); return s.th; };
-      expect(turn(-1, -1)).toBeGreaterThan(0.3);   // both up: left = up the face (th rises)
-      expect(turn(1, 1)).toBeLessThan(-0.3);       // both down: right = down the face
-      // both sticks toward the nose = weight forward (classic both up)
-      const k = boardSticks({ x: goofy ? 1 : -1, y: 0 }, { x: goofy ? 1 : -1, y: 0 }, goofy);
-      expect(k.left.y).toBe(-1); expect(k.right.y).toBe(-1);
+      const turn = (x: number) => { const s = onWave(); s.goofy = goofy; s.x = s.curlX + 25; s.sx = 1.3; s.th = 0; run(s, () => I({ left: { x, y: 0 }, right: { x, y: 0 } }), 0.4); return s.th; };
+      expect(turn(-1)).toBeGreaterThan(0.3);
+      expect(turn(1)).toBeLessThan(-0.3);
     }
+  });
+});
+
+describe('tricks: load both feet, then flick', () => {
+  type V = [number, number];
+  const lerp = (a: V, b: V, k: number) => ({ x: a[0] + (b[0] - a[0]) * k, y: a[1] + (b[1] - a[1]) * k });
+  /** Hold both sticks at `from`, then move each to its own target over `sec`, then let go. Regular: left = front foot. */
+  const play = (from: [V, V], to: [V, V], sec = 0.07, hold = 0.25, goofy = false) => {
+    const s = onWave(); s.goofy = goofy; s.x = s.curlX + 30; s.sx = 1.0; let t = 0;
+    const ev = run(s, () => { t += dt; const k = Math.max(0, Math.min(1, (t - hold) / sec)); return t > hold + sec + 0.05 ? I() : I({ left: lerp(from[0], to[0], k), right: lerp(from[1], to[1], k) }); }, 2);
+    return { s, pops: ev.filter((e) => e.kind === 'pop').length, bails: ev.filter((e) => e.kind === 'bail').length, name: ev.flatMap((e) => e.kind === 'land' ? [e.name] : [])[0] };
+  };
+  const D: V = [0, 1], U: V = [0, -1], L: V = [-0.95, 0.1], R: V = [0.95, 0.1], O: V = [0, 0];
+  it('both down, flicked: straight = pop, front foot out = flip, back foot out = shove-it, opposite ways = both; all land', () => {
+    const want: [[V, V], [V, V], RegExp][] = [
+      [[D, D], [U, U], /^Ollie/], [[D, D], [U, D], /^Ollie/], [[D, D], [L, D], /^Kickflip$/], [[D, D], [R, D], /^Heelflip$/],
+      [[D, D], [D, L], /^Pop Shove-it$/], [[D, D], [D, R], /^FS Pop Shove-it$/], [[D, D], [L, R], /Hardflip/],
+      [[U, U], [D, D], /^Nollie$/], [[U, U], [U, L], /^Nollie Kickflip$/],
+    ];
+    for (const [from, to, re] of want) { const r = play(from, to); expect([r.pops, r.bails]).toEqual([1, 0]); expect(r.name).toMatch(re); }
+  });
+  it('the same outward flick is the same trick in goofy (right stick = front foot)', () => {
+    expect(play([D, D], [D, R], 0.07, 0.25, true).name).toBe('Kickflip');
+    expect(play([D, D], [L, D], 0.07, 0.25, true).name).toBe('FS Pop Shove-it');
+  });
+  it('nothing else is a trick: one stick alone, a lift, a slow return, no hold, or both flicked the same way (a turn)', () => {
+    expect(play([O, D], [O, U]).pops).toBe(0);
+    expect(play([D, O], [L, O]).pops).toBe(0);
+    expect(play([O, O], [L, O]).pops).toBe(0);
+    expect(play([D, D], [O, O], dt).pops).toBe(0);         // both thumbs lifted
+    expect(play([D, D], [U, U], 0.4).pops).toBe(0);        // a slow shift of weight
+    expect(play([D, D], [U, U], 0.07, 0.06).pops).toBe(0); // never really loaded
+    expect(play([D, D], [L, L]).pops).toBe(0);
+    expect(play([U, U], [R, R]).pops).toBe(0);
+  });
+  it('a fore-and-aft pump at any rhythm that pays never sets one off', () => {
+    for (let half = 0.2; half <= 0.7; half += 0.05) { const l = newLoad(); let n = 0; for (let i = 0; i < 300; i++) { const y = 0.95 * Math.sin(Math.PI * i * dt / half); if (readLoad(l, { x: 0, y }, { x: 0, y }, dt)) n++; } expect(n).toBe(0); }
+  });
+  it('works in the air after launching off the lip', () => {
+    const s = onWave(); s.x = s.curlX + 45; s.sx = 0.3; s.th = 0.9; s.V = 11; let t = 0, flip = 0;
+    for (let i = 0; i < 300; i++) { if (s.mode === 'launch') t += dt; const l: V = t > 0.2 ? L : D;
+      stepSurfer(s, t > 0 && t < 0.35 ? I({ left: { x: l[0], y: l[1] }, right: { x: 0, y: 1 } }) : I(), dt); flip = Math.max(flip, Math.abs(s.tricks.flip)); }
+    expect(flip).toBeGreaterThan(0.99);
   });
 });
