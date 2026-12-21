@@ -17,7 +17,7 @@ export const footAngle = (side: 'left' | 'right', goofy: boolean) => (goofy ? -1
 // the two big toes are always on the sides that face each other. The letter stays upright however the foot is turned.
 const FOOT = (side: 'left' | 'right', deg: number) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><g transform='rotate(${deg} 32 32)'><g fill='#fff' fill-opacity='.94'${side === 'left' ? " transform='translate(64,0) scale(-1,1)'" : ''}><path d='M15 25C15 20 20 19 26 18C34 16.5 46 21 47.5 29C48.5 36 43 42 41 50C40 57 36 61 31 61C25 61 22 57 22.5 51C23 44 25 41 22 36C19.5 32 15 30 15 25Z'/><ellipse cx='19.5' cy='10.5' rx='5.6' ry='7'/><ellipse cx='28.8' cy='8.8' rx='3.3' ry='4.6'/><ellipse cx='35.6' cy='10.6' rx='3' ry='4.1'/><ellipse cx='41.6' cy='14.2' rx='2.7' ry='3.6'/><ellipse cx='46.4' cy='19' rx='2.4' ry='3'/></g></g><text x='32' y='37' text-anchor='middle' font-family='system-ui,sans-serif' font-weight='900' font-size='14' fill='#14303a'>${side === 'left' ? 'L' : 'R'}</text></svg>`)}")`;
 
-export function createSkateInput(labels: { push?: string; brake?: string; shoulder?: boolean; feet?: boolean; reset?: boolean } = {}) {
+export function createSkateInput(labels: { push?: string; brake?: string; shoulder?: boolean; feet?: boolean; reset?: boolean; view?: boolean } = {}) {
   const keys = new Set<string>();
   addEventListener('keydown', (e) => { keys.add(e.code); if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault(); });
   addEventListener('keyup', (e) => keys.delete(e.code));
@@ -106,7 +106,7 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
     pushBtn = btn(labels.push ?? 'PUSH', 'left:calc(50% - 96px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { pushHeld = true; }, () => { pushHeld = false; });
     brakeBtn = btn(labels.brake ?? 'BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
     const small = (b: HTMLElement) => { b.style.fontSize = '10px'; b.style.letterSpacing = '.04em'; };
-    small(btn('VIEW', 'left:max(calc(50% - 128px), calc(102px + env(safe-area-inset-left)));top:calc(34px + env(safe-area-inset-top))', 50, 34, () => { edges.view = true; }, () => {}));
+    if (labels.view !== false) small(btn('VIEW', 'left:max(calc(50% - 128px), calc(102px + env(safe-area-inset-left)));top:calc(34px + env(safe-area-inset-top))', 50, 34, () => { edges.view = true; }, () => {}));
     if (labels.shoulder !== false) btn('◀▶', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.shoulder = 2; }, () => {});
     if (labels.reset) small(btn('RESET', 'right:max(calc(50% - 128px), calc(102px + env(safe-area-inset-right)));top:calc(34px + env(safe-area-inset-top))', 50, 34, () => { edges.respawn = true; }, () => {}));
   }

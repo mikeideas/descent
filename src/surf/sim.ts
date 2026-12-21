@@ -577,7 +577,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
         // flicked up out of the bottom turn (front foot leading the back = best): it hops you up the face with half as much again
         const flick = s.flickT < 0.6 ? (s.pump.snake ? 1.6 : 1.4) : 1;
         s.V *= 1 + SP.CARVE_PCT * clamp(drop / (topS * 0.5)) * taper * flick; s.carveT = 0;
-        if (flick > 1) { s.flickHop = 1; if (s.mode === 'face' && s.V > 5) { s.mode = 'hop'; s.h = 0.01; s.vh = 1.1 + 0.4 * (flick - 1.4) / 0.2; s.grounded = false; s.airT = 0; s.takeoff = s.th; } }
+        if (flick > 1) s.flickHop = 1;   // the snap's extra speed; you stay on the water (no hop)
       }
       s.carveSeg = 1; s.carveHi = s.sx;
     } else if (sn < -0.15 && s.carveSeg !== -1) {

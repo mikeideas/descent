@@ -281,7 +281,7 @@ describe('skim', () => {
       return s.V; };
     expect(ride(true)).toBeGreaterThan(ride(false) + 1);
   });
-  it('a quick flick up the face at the arch of the bottom turn hops you up with extra speed', () => {
+  it('a quick flick up the face at the arch of the bottom turn gives extra speed and keeps you on the water', () => {
     const turn = (flick: boolean) => { const s = onWave(); s.x = s.curlX + 12; s.sx = 2.6; s.th = -0.55; s.V = 10; s.carveSeg = -1; s.carveHi = 2.6; s.carveLo = 2.6; let gain = 0, hop = false;
       for (let i = 0; i < 60 * 2; i++) {
         const bottom = s.sx < sTop(s.R) * 0.15 || s.th > -0.2;
@@ -293,7 +293,7 @@ describe('skim', () => {
     };
     const lazy = turn(false), snap = turn(true);
     expect(snap.gain).toBeGreaterThan(lazy.gain);
-    expect(snap.hop).toBe(true);
+    expect(snap.hop).toBe(false);
   });
   it('both sticks left turns left (up the face), both right turns right, in both stances', () => {
     for (const goofy of [false, true]) {
