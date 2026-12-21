@@ -1,10 +1,10 @@
 // Password gate in front of the static game (Cloudflare Workers + static assets).
-// The password itself is not stored here: only a salted SHA-256 of it. After one correct entry the browser gets a
-// long-lived cookie holding a different hash of the password, so it stays logged in and the cookie cannot be made
-// from what is in this public file. This is a light gate (a short password can be guessed offline from the hash);
-// for a stronger one, move PW_HASH to a Worker secret.
-const PW_HASH = '5e8914272322f859b291fd3805d72bab887894c07d9424ccc63240b212aa585a';
-const COOKIE_HASH = 'bdd5ec3b0ffff4f97486f6efcafa1bdf4d0e1b0639dcae56f3b8bec640654190'; // SHA-256 of the cookie value, which is itself derived from the password
+// The password is a Cloudflare secret, GAME_PASSWORD (Workers & Pages > descent > Settings > Variables and Secrets), never in this
+// public file. After one correct entry the browser gets a long-lived cookie made from a hash of it, so changing the secret logs
+// every browser out at once.
+// Until the secret exists, the previous password's hashes below still work, so nobody is locked out while it is being set.
+const OLD_PW_HASH = '5e8914272322f859b291fd3805d72bab887894c07d9424ccc63240b212aa585a';
+const OLD_COOKIE_HASH = 'bdd5ec3b0ffff4f97486f6efcafa1bdf4d0e1b0639dcae56f3b8bec640654190';
 const COOKIE = 'descent_pass';
 const YEAR = 60 * 60 * 24 * 400; // browsers cap cookie lifetime at about 400 days
 
@@ -29,13 +29,16 @@ button{background:#e9c98a;color:#1b160d;border:0;font-weight:700;cursor:pointer}
 
 export default {
   async fetch(request, env) {
+    const now = env.GAME_PASSWORD;
+    const pwHash = now ? await sha('descent-gate-v1:pw:' + now) : OLD_PW_HASH;
+    const cookieHash = now ? await sha(await sha('descent-gate-v1:cookie:' + now)) : OLD_COOKIE_HASH;
     const cookies = request.headers.get('cookie') || '';
     const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})`).exec(cookies);
-    if (m && await sha(m[1]) === COOKIE_HASH) return env.ASSETS.fetch(request);
+    if (m && await sha(m[1]) === cookieHash) return env.ASSETS.fetch(request);
     if (request.method === 'POST') {
       const form = await request.formData().catch(() => null);
       const pw = form ? String(form.get('password') || '') : '';
-      if (await sha('descent-gate-v1:pw:' + pw) === PW_HASH) {
+      if (await sha('descent-gate-v1:pw:' + pw) === pwHash) {
         const url = new URL(request.url);
         return new Response(null, { status: 303, headers: {
           location: url.pathname + url.search,

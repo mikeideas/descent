@@ -12,7 +12,7 @@ WHERE THINGS ARE
 - Read first: CLAUDE-CODE-HANDOFF.md and docs/SKATE-PHYSICS.md (the 130-source research and every constant).
 - Brain copy: "Business/Projects/Descent Game" in my Mike Dockabase repo (rsync from the game repo, excluding node_modules,
   dist, .git, .wrangler, .claude, *.glb, *.jpg, skate-clips.json, README.md). Update the Descent line in root MEMORY.md.
-- Live: https://descent.michaelluisdiaz.com (password: descentgame). Pushing does NOT deploy. Deploy by hand:
+- Live: https://descent.michaelluisdiaz.com (behind a password; Michael has it). Pushing does NOT deploy. Deploy by hand:
   npm run build && npm run check-assets && CLOUDFLARE_ACCOUNT_ID=dbcb2f5ead5020c5310e172f7dc34bee npx wrangler deploy
   Check the live main-*.js matches dist/index.html. Cloudflare in my own account only. Never Vercel, never New General's accounts.
 - Tests: npx tsc --noEmit and npx vitest run (73 pass now). Browser hooks: #debug, #side, #nose cameras, window.__skate
