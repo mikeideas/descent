@@ -31,6 +31,8 @@ export interface Pose {
   /** Play one of the rig's own CC0 clips instead of the board pose (the skim run up the beach: Sprint_Loop, Jump_Start ...):
    *  phase 0..1 through it; the body faces the rider frame's nose (-z). */
   clip?: { name: string; phase: number };
+  /** While a clip plays, one arm reaches for a world point instead (the skim run: the hand on the board's rail); the elbow bends toward pole. */
+  hold?: { left: boolean; target: THREE.Vector3; pole: THREE.Vector3 };
 }
 
 type Chain = { a: THREE.Object3D | null; b: THREE.Object3D | null; c: THREE.Object3D | null };
@@ -200,6 +202,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
         if (playing !== ac) { playing?.stop(); playing = ac; ac.reset(); ac.enabled = true; ac.setEffectiveWeight(1); ac.play(); }
         body.quaternion.setFromAxisAngle(Y, Math.PI); body.position.set(0, 0, 0);
         ac.time = Math.max(0, Math.min(ac.getClip().duration - 1e-3, p.clip.phase * ac.getClip().duration)); mixer.update(0);
+        if (p.hold) { root.updateMatrixWorld(true); twoBone(p.hold.left ? arms.L : arms.R, p.hold.target, p.hold.pole); }
         return;
       }
       if (playing) { playing.stop(); playing.enabled = false; playing = null; }

@@ -45,9 +45,12 @@ export const SP = {
   SAND_FRIC: 8,      // dropped on dry sand: it just stops
   PLANE_V: 2.0,      // m/s: slower on the flats and the board sinks and sticks
   // the run and the drop
-  RUN_ACC: 3.0,      // m/s^2 sprinting
-  RUN_MAX: 7.4,      // m/s a fast sprint
-  STEP_DV: 0.7,      // m/s per alternate stick step (stick running), up to RUN_MAX
+  RUN_ACC: 3.0,      // m/s^2 holding RUN: a steady run
+  RUN_HOLD: 6.3,     // m/s holding RUN gets you this fast
+  RUN_MAX: 9.2,      // m/s tapping RUN fast: an all-out sprint
+  TAP_DV: 0.75,      // m/s each tap of RUN adds (tap fast to sprint), up to RUN_MAX
+  RUN_SETTLE: 1.1,   // m/s^2 back down toward the held pace when you stop tapping
+  STEP_DV: 0.75,     // m/s per alternate stick step (stick running), up to RUN_MAX
   RUN_TURN: 1.3,     // rad/s
   DROP_T: 0.36,      // s from throwing the board to standing on it (one-step drop)
   DROP_AHEAD: 0.9,   // m the board lands ahead (about a stride)
@@ -92,7 +95,7 @@ export interface Surfer extends Skater {
   stepSide: number;  // the last stick step (-1 left, +1 right)
   bS: number; bX: number; bV: number; bY: number; bZ: number;   // the dropped board, while it is not under the feet
   dropT: number; dropSurf: 'face' | 'water' | 'sheet' | 'sand';   // where the board landed when you threw it
-  prevBrake: boolean;
+  prevBrake: boolean; prevPush: boolean;
   outT: number;      // seconds since the ride ended
   rideScore: number; bestRide: number;
   hint: string;
@@ -104,7 +107,7 @@ export function newSurfer(goofy = false): Surfer {
   Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
     spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0,
-    runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
+    runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
   startRun(s, 0);
   return s;
 }
@@ -112,13 +115,13 @@ export function newSurfer(goofy = false): Surfer {
 /** Where the run starts: this far up the beach from the trough (m). */
 export const RUN_START = SHORE + SHEET + 19;
 /** How far ahead of the curl the run starts: about how far it peels while you run and skim out, plus the open face you meet. */
-export const RUN_LEAD = 9.5 * 6.2 + 16;
+export const RUN_LEAD = 9.5 * 6.2 + 6;   // tuned so a tapped sprint meets the face about 20-30 m ahead of the curl; a lazy held run arrives as it breaks
 
 /** A new ride: standing up the beach with the board under your arm. */
 export function startRun(s: Surfer, curlX: number) {
   s.curlX = curlX; s.x = curlX + RUN_LEAD; s.R = radiusAt(s.x); s.sx = -RUN_START; s.th = Math.PI / 2 - 0.42; s.V = 0;
   resetRide(s); s.mode = 'run';
-  s.hint = 'Hold RUN. At the wet sand: DROP (or pop: back stick down, let go)';
+  s.hint = 'Tap RUN fast to sprint. At the wet sand: DROP (or pop: back stick down, let go)';
   place(s); s.px = s.x; s.py = s.y; s.pz = s.z; s.vx = s.vy = s.vz = 0;
 }
 
@@ -205,6 +208,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   const tin = { nose: sk.nose, tail: sk.tail, turn: raw.turn, grabL: s.goofy ? inp.grabR : inp.grabL, grabR: s.goofy ? inp.grabL : inp.grabR };
   const sg = s.goofy ? -1 : 1;
   const brakeEdge = inp.brake && !s.prevBrake; s.prevBrake = inp.brake;
+  const pushEdge = inp.push && !s.prevPush; s.prevPush = inp.push;
   s.curlX += peelAt(s.curlX) * dt;
   if (s.last) s.last.t += dt;
   s.R = radiusAt(s.x); s.d = s.x - s.curlX;
@@ -223,7 +227,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     else place(s);
     return [];
   }
-  if (s.mode === 'run' || s.mode === 'drop') return stepRun(s, inp, tin, brakeEdge, dt);
+  if (s.mode === 'run' || s.mode === 'drop') return stepRun(s, inp, tin, brakeEdge, pushEdge, dt);
 
   const top = sTop(s.R), bk = barrelK(s.d), pk = pocketK(s.d);
   const onFace = s.sx > 0;
@@ -379,7 +383,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
 
 /** The run down the beach and the drop: sprint with RUN (or step the sticks up one after the other), steer with both sticks,
  *  then drop the board flat a stride ahead on the wet sand and step on. */
-function stepRun(s: Surfer, inp: SkateInput, tin: TrickInput, brakeEdge: boolean, dt: number): TrickEvent[] {
+function stepRun(s: Surfer, inp: SkateInput, tin: TrickInput, brakeEdge: boolean, tap: boolean, dt: number): TrickEvent[] {
   const sg = s.goofy ? -1 : 1;
   const ev = stepTricks(s.tricks, tin, true, dt);
   const f = facePoint(s.sx, s.R);
@@ -388,8 +392,11 @@ function stepRun(s: Surfer, inp: SkateInput, tin: TrickInput, brakeEdge: boolean
     if (s.V < 0.05 && s.sx <= -RUN_START + 0.01) s.curlX = s.x - RUN_LEAD;
     const step = inp.left.y < -0.55 && inp.right.y > -0.3 ? -1 : inp.right.y < -0.55 && inp.left.y > -0.3 ? 1 : 0;
     if (step && step !== s.stepSide) { s.stepSide = step; s.V = Math.min(SP.RUN_MAX, s.V + SP.STEP_DV * (s.V < 2 ? 1.6 : 1)); }
-    if (inp.push) s.V = Math.min(SP.RUN_MAX, s.V + SP.RUN_ACC * dt * Math.max(0.25, 1 - s.V / (SP.RUN_MAX * 1.3)) * 1.6);
-    else s.V = Math.max(0, s.V - 1.2 * dt);
+    // RUN: hold it for a steady run, tap it fast for an all-out sprint (each tap is a harder stride)
+    if (tap) s.V = Math.min(SP.RUN_MAX, s.V + SP.TAP_DV * (s.V < 2 ? 1.6 : 1));
+    if (inp.push && s.V < SP.RUN_HOLD) s.V = Math.min(SP.RUN_HOLD, s.V + SP.RUN_ACC * dt * Math.max(0.25, 1 - s.V / (SP.RUN_HOLD * 1.3)) * 1.6);
+    if (!tap && !step && s.V > SP.RUN_HOLD) s.V = Math.max(SP.RUN_HOLD, s.V - SP.RUN_SETTLE * dt);
+    if (!inp.push && !step) s.V = Math.max(0, s.V - 1.2 * dt);
     s.V = Math.max(0, s.V - G * f.dyds * Math.sin(s.th) * dt * 0.25);   // the beach helps a little going down
     // on foot either stick steers on its own (whichever is pushed further sideways; right = turn right), or the triggers
     const one = Math.abs(inp.left.x) > Math.abs(inp.right.x) ? inp.left.x : inp.right.x;

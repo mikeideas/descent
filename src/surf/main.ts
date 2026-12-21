@@ -97,7 +97,7 @@ const paintMenu = () => {
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STANCE</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular (left foot forward)</button><button id="st-g" style="${b(settings.goofy)}">Goofy (right foot forward)</button></div>
   <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot.</div>
-  <div><b>Run</b>: hold RUN (pad A, Space), or step each stick up in turn. Either stick sideways steers.</div>
+  <div><b>Run</b>: hold RUN (pad A, Space) for a steady run; <b>tap RUN fast to sprint</b> (each tap is a harder stride: that is how you catch the wave). Or step each stick up in turn. Either stick sideways steers.</div>
   <div><b>Drop</b>: on the dark wet sand, DROP (pad B, X), or pop (${bk} stick down, let it snap back). Dry sand stops the board dead; too late and you are wading.</div>
   <div><b>Carve</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, Q / E)'}.</div>
   <div><b>Wide stance</b>: sticks apart up and down (front foot up, back foot down). Steadier, and the board can go fully sideways.</div>
@@ -169,7 +169,7 @@ function step(dt: number) {
 
 const fwd = new THREE.Vector3(), up = new THREE.Vector3(), right = new THREE.Vector3(), basis = new THREE.Matrix4(), q = new THREE.Quaternion();
 const camPos = new THREE.Vector3(0, 4, 40), camLook = new THREE.Vector3();
-const hp = new THREE.Vector3(), hq = new THREE.Quaternion();
+
 let lastFrame = performance.now(), clock = 0, railK = 0;
 
 /** Keep the camera out of the water: inside the tube's circle on the seaward side (and out of the curtain of a barrel's lip),
@@ -226,17 +226,27 @@ function render() {
   boardMesh.visible = !onFoot && s.bailT <= 0;
   // in a slide you sit back against it
   pose.lean = -s.lean * (s.grounded ? 1 : 0) - Math.sin(s.slideA) * 0.25;
+  // on the run the board is carried the skimmer's way: flat at the hip on the back-hand side (goofy: left), nose forward, the
+  // outer rail tipped down a little, the hand on the near rail; it bobs with the stride
+  looseBoard.visible = onFoot || s.bailT > 0;
+  pose.hold = undefined;
+  if (s.mode === 'run') {
+    const out = right.clone().multiplyScalar(s.goofy ? -1 : 1);
+    const bob = 0.025 * Math.sin(s.runPhase * Math.PI * 4) * Math.min(1, s.V / 3);
+    const centre = new THREE.Vector3(s.x, s.y, s.z).addScaledVector(up, 0.84 + bob).addScaledVector(out, 0.3 + SKIM.W / 2).addScaledVector(fwd, 0.04);
+    const bx = new THREE.Vector3(), by = up.clone(), bz = fwd.clone().negate();
+    by.applyAxisAngle(fwd, (s.goofy ? 1 : -1) * 0.2).applyAxisAngle(right, 0.07);   // outer rail down, nose up a touch
+    bz.applyAxisAngle(right, 0.07); bx.crossVectors(by, bz).normalize(); bz.crossVectors(bx, by).normalize();
+    looseBoard.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(bx, by, bz));
+    looseBoard.position.copy(centre);
+    const grip = centre.clone().addScaledVector(out, -SKIM.W / 2 + 0.05).addScaledVector(up, 0.03);
+    pose.hold = { left: s.goofy, target: grip, pole: out.clone().multiplyScalar(0.6).addScaledVector(fwd, -0.6).addScaledVector(up, -0.2) };
+  }
   rig.updateMatrixWorld(true);
   rider.update(pose);
   rider.clothStep(fdt);
-  // the loose board: under the arm on the run, skimming ahead in the drop, lying by you when you step off, washed off in a wipeout
-  looseBoard.visible = onFoot || s.bailT > 0;
-  if (s.mode === 'run' && rider.handWorld(s.goofy, hp, hq)) {
-    // held against the side (goofy on the left, so the last step is the right foot), deck out, the top rail in the hand
-    const out = right.clone().multiplyScalar(s.goofy ? -1 : 1);
-    const zb = fwd.clone().negate(), yb = out, xb = new THREE.Vector3().crossVectors(yb, zb);
-    looseBoard.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xb, yb, zb));
-    looseBoard.position.copy(hp).addScaledVector(up, -SKIM.W / 2 + 0.04).addScaledVector(out, 0.05);
+  if (s.mode === 'run') {
+    /* carried: placed above */
   } else if (s.mode === 'drop' || s.mode === 'out' || s.bailT > 0) {
     const bs = s.mode === 'drop' ? s.bS : s.sx, bf = facePoint(Math.min(bs, top), R);
     const bx = s.mode === 'drop' ? s.bX : s.x + (s.mode === 'out' ? 0.5 : 1.5);

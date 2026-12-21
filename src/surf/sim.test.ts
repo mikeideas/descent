@@ -70,7 +70,7 @@ const pumpX = (t: number) => 0.9 * Math.sin(2 * Math.PI * t / (2 * SP.PUMP_HALF)
 /** Runs down the beach, drops on the wet sand, skims out diagonally and holds a line on the face; pumps with both sticks if asked. */
 const skimmer = (pump: boolean) => { let t = 0, dropped = false; return (s: Surfer): SkateInput => {
   t += dt;
-  if (s.mode === 'run') { const go = -s.sx < SHORE + SHEET - 0.4; const i = I({ push: true, brake: go && !dropped }); dropped = go; return i; }
+  if (s.mode === 'run') { const go = -s.sx < SHORE + SHEET - 0.4; const i = I({ push: (t * 5) % 1 < 0.5, brake: go && !dropped }); dropped = go; return i; }   // tapping RUN five times a second
   if (s.mode !== 'face') return I();
   const wantS = sTop(s.R) * 0.4;
   const wantTh = s.sx < -3 ? 0.8 : s.sx < 0.3 ? 0.45 : Math.max(-0.6, Math.min(0.6, -(s.sx - wantS) * 0.8));
@@ -101,13 +101,16 @@ describe('skim', () => {
   });
   it('without pumping the barrel runs away from you; pumping with both sticks keeps you in it', () => {
     const lone = newSurfer(), pumped = newSurfer(); const a = skimmer(false), b = skimmer(true);
-    let bestA = 0, bestB = 0;
+    let tubeB = 0, loneEnd = '', pumpedEnd = '';
     for (let i = 0; i < 60 * 30; i++) {
       stepSurfer(lone, a(lone), dt); stepSurfer(pumped, b(pumped), dt);
-      bestA = Math.max(bestA, lone.tubeT); bestB = Math.max(bestB, pumped.tubeT);
+      if (pumped.inTube) tubeB += dt;
+      if (!loneEnd && lone.wipe) loneEnd = lone.wipe;
+      if (!pumpedEnd && (pumped.wipe || pumped.mode === 'out')) pumpedEnd = pumped.wipe || 'out';
     }
-    expect(bestB).toBeGreaterThan(8);
-    expect(bestB).toBeGreaterThan(bestA * 1.8);
+    expect(loneEnd).toMatch(/Caught|Closed/);   // the curl runs you down
+    expect(pumpedEnd).toBe('');                 // still riding after 30 s
+    expect(tubeB).toBeGreaterThan(10);
   });
   it('the pump needs both feet in rhythm: one stick or the wrong tempo scores far less', () => {
     const score = (both: boolean, half: number) => {
@@ -153,5 +156,12 @@ describe('skim', () => {
       expect(heading('left', -1)).toBeGreaterThan(straight + 0.3);
       expect(heading('right', -1)).toBeGreaterThan(straight + 0.3);
     }
+  });
+  it('tapping RUN sprints faster than holding it, so you reach the wave sooner and faster', () => {
+    const runTo = (tapHz: number) => { const s = newSurfer(); let t = 0, top = 0; while (s.mode === 'run' && t < 6) { t += dt; stepSurfer(s, I({ push: tapHz ? (t * tapHz) % 1 < 0.5 : true }), dt); top = Math.max(top, s.V); if (-s.sx < SHORE + SHEET + 1) break; } return { top, t }; };
+    const held = runTo(0), tapped = runTo(5);
+    expect(held.top).toBeCloseTo(SP.RUN_HOLD, 1);
+    expect(tapped.top).toBeGreaterThan(SP.RUN_MAX - 0.3);
+    expect(tapped.t).toBeLessThan(held.t - 0.5);
   });
 });
