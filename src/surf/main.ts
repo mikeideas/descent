@@ -54,7 +54,7 @@ const rig = new THREE.Group(); scene.add(rig);
 const pivot = new THREE.Group(); pivot.rotation.order = 'YXZ'; pivot.position.y = DECK.TOP; rig.add(pivot);
 const boardMesh = makeSkimboard(); pivot.add(boardMesh);
 const looseBoard = makeSkimboard(); scene.add(looseBoard);   // the board when it is not under the feet: carried, dropped, washed off
-const rider = createRider(rig, pivot);
+const rider = createRider(rig, pivot, { outfit: 'skim' });
 const input = createSkateInput({ push: 'RUN', brake: 'DROP', shoulder: false });
 const sound = createSound();
 
@@ -134,8 +134,8 @@ addEventListener('keydown', (e) => { if ((e.code === 'Escape' || e.code === 'Key
 let padStart = false;
 
 // ---- test hooks ----
-let override: SkateInput | null = null, paused = false;
-(window as unknown as { __surf: unknown }).__surf = { s, SP, camera, scene, place: () => place(s), set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
+let override: SkateInput | null = null, paused = false, camOverride: { pos: THREE.Vector3; look: THREE.Vector3 } | null = null;
+(window as unknown as { __surf: unknown }).__surf = { s, SP, camera, scene, place: () => place(s), cam: (c: typeof camOverride) => { camOverride = c; }, set: (i: SkateInput | null) => { override = i; }, pause: (p: boolean) => { paused = p; } };
 
 const motion = newMotion();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
@@ -263,19 +263,26 @@ function render() {
   looseBoard.visible = onFoot || s.bailT > 0;
   pose.hold = undefined;
   if (s.mode === 'run') {
+    // held the skimmer's way for the drop: flat at the waist in both hands, a hand on each rail, just in front of the hips and a
+    // little to the back-hand side (goofy: left, regular: right), nose forward and tipped up a touch; it bobs with the stride
     const out = right.clone().multiplyScalar(s.goofy ? -1 : 1);
-    const bob = 0.025 * Math.sin(s.runPhase * Math.PI * 4) * Math.min(1, s.V / 3);
-    const centre = new THREE.Vector3(s.x, s.y, s.z).addScaledVector(up, 0.84 + bob).addScaledVector(out, 0.3 + SKIM.W / 2).addScaledVector(fwd, 0.04);
-    const bx = new THREE.Vector3(), by = up.clone(), bz = fwd.clone().negate();
-    by.applyAxisAngle(fwd, (s.goofy ? 1 : -1) * 0.2).applyAxisAngle(right, 0.07);   // outer rail down, nose up a touch
-    bz.applyAxisAngle(right, 0.07); bx.crossVectors(by, bz).normalize(); bz.crossVectors(bx, by).normalize();
+    const bob = 0.02 * Math.sin(s.runPhase * Math.PI * 4) * Math.min(1, s.V / 3);
+    const centre = new THREE.Vector3(s.x, s.y, s.z).addScaledVector(up, 0.86 + bob).addScaledVector(fwd, 0.3).addScaledVector(out, 0.12);
+    const by = up.clone().applyAxisAngle(right, 0.1), bz = fwd.clone().negate().applyAxisAngle(right, 0.1);
+    const bx = new THREE.Vector3().crossVectors(by, bz).normalize(); bz.crossVectors(bx, by).normalize();
     looseBoard.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(bx, by, bz));
     looseBoard.position.copy(centre);
-    const grip = centre.clone().addScaledVector(out, -SKIM.W / 2 + 0.05).addScaledVector(up, 0.03);
-    pose.hold = { left: s.goofy, target: grip, pole: out.clone().multiplyScalar(0.6).addScaledVector(fwd, -0.6).addScaledVector(up, -0.2) };
+    // hands on the rails at the board's middle, a touch back toward the tail
+    const railR = centre.clone().addScaledVector(right, SKIM.W / 2 - 0.04).addScaledVector(fwd, -0.05).addScaledVector(up, 0.02);
+    const railL = centre.clone().addScaledVector(right, -(SKIM.W / 2 - 0.04)).addScaledVector(fwd, -0.05).addScaledVector(up, 0.02);
+    pose.hold = [
+      { left: false, target: railR, pole: right.clone().multiplyScalar(0.7).addScaledVector(fwd, -0.5).addScaledVector(up, -0.3) },
+      { left: true, target: railL, pole: right.clone().multiplyScalar(-0.7).addScaledVector(fwd, -0.5).addScaledVector(up, -0.3) },
+    ];
   }
   rig.updateMatrixWorld(true);
   rider.update(pose);
+  rider.setWind(-s.vx, -s.vy * 0.5, -s.vz);   // the air past you: the tee, the shorts and the hair stream back
   rider.clothStep(fdt);
   if (s.mode === 'run') {
     /* carried: placed above */
@@ -337,6 +344,7 @@ function render() {
   keepDry(camPos);   // the eased position too, so the camera never cuts through the lip on its way round
   camLook.lerp(look, 1 - Math.exp(-9 * fdt));
   camera.position.copy(camPos); camera.lookAt(camLook);
+  if (camOverride) { camera.position.copy(camOverride.pos); camera.lookAt(camOverride.look); }   // test hook: a fixed camera
   pumpKick = Math.max(0, pumpKick - fdt * 2.5);
   const fov = 72 + Math.min(16, Math.max(0, s.V - 7) * 1.6) + pumpKick * 3 + s.push * 0.5;   // the view stretches wider the faster you go if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 3 * fdt); camera.updateProjectionMatrix(); }
   // ---- HUD ----

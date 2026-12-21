@@ -24,6 +24,8 @@ export interface TubeSpec {
 const GRAV = 9.81;
 export class Tube {
   readonly mesh: THREE.Mesh;
+  /** Air moving past the character (m/s, world): pushes the loose parts back and makes them flutter. */
+  readonly wind = new THREE.Vector3();
   private n: number; private cols: number; private rows: number;
   private p: Float32Array; private q: Float32Array; private tgt: Float32Array; private ctr: Float32Array;
   private local: THREE.Vector3[][];      // per anchor: ring points in that bone's space
@@ -102,10 +104,10 @@ export class Tube {
         let vx = (P[i] - Q[i]) * damp, vy = (P[i + 1] - Q[i + 1]) * damp, vz = (P[i + 2] - Q[i + 2]) * damp;
         const sp = Math.hypot(vx, vy, vz) / h; if (sp > 5) { const s2 = 5 / sp; vx *= s2; vy *= s2; vz *= s2; }   // relative speed clamp
         Q[i] = P[i]; Q[i + 1] = P[i + 1]; Q[i + 2] = P[i + 2];
-        const tb = turb * (r / rows) * h * h * 6;
-        P[i] += vx + Math.sin(this.t * 9.1 + c * 1.7 + r) * tb + (TT[i] - P[i]) * drive;
-        P[i + 1] += vy - g * h * h + (TT[i + 1] - P[i + 1]) * drive;
-        P[i + 2] += vz + Math.cos(this.t * 7.3 + c * 1.1 + r * 0.7) * tb + (TT[i + 2] - P[i + 2]) * drive;
+        const ws = this.wind.length(), tb = turb * (r / rows) * h * h * 6 * (1 + ws * 0.35), wk = 1.6 * (r / rows) * h * h;
+        P[i] += vx + Math.sin(this.t * (9.1 + ws) + c * 1.7 + r) * tb + (TT[i] - P[i]) * drive + this.wind.x * wk;
+        P[i + 1] += vy - g * h * h + (TT[i + 1] - P[i + 1]) * drive + this.wind.y * wk;
+        P[i + 2] += vz + Math.cos(this.t * (7.3 + ws) + c * 1.1 + r * 0.7) * tb + (TT[i + 2] - P[i + 2]) * drive + this.wind.z * wk;
       }
       // stretch / shear / bend; hoops are one-sided (stiff when stretched, soft when squeezed) so folds form instead of bulges
       for (const [i0, j0, L, kind] of this.links) {

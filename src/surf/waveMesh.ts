@@ -17,7 +17,7 @@ const ROWS = FLAT + FACE;
 const BROWS = 12;                    // back of the wave
 const SPAN_MAX = 1.9 * Math.PI;      // the widest the inside profile ever sweeps (spanAt just ahead of the curl)
 
-const deep = new THREE.Color(0x0e5d78), mid = new THREE.Color(0x1a9bb0), lipC = new THREE.Color(0x58cfc6), foam = new THREE.Color(0xf2f7f5), flatC = new THREE.Color(0x166f88);
+const deep = new THREE.Color(0x0e5d78), mid = new THREE.Color(0x1a9bb0), lipC = new THREE.Color(0x58cfc6), foam = new THREE.Color(0xf2f7f5), flatC = new THREE.Color(0x166f88), curtain = new THREE.Color(0x1b7f8f);
 const tmp = new THREE.Color();
 const hash = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 const noise1 = (x: number) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return hash(i) * (1 - u) + hash(i + 1) * u; };
@@ -61,7 +61,7 @@ export function createWave(scene: THREE.Scene) {
   const xs = new Float64Array(COLS);
   // sunlight through the water: the colour glows a little on its own, so the inside of the tube reads bright turquoise, not black
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide });
-  mat.emissiveNode = vertexColor().mul(0.4);
+  mat.emissiveNode = vertexColor().mul(0.3);
   const faceMesh = new THREE.Mesh(face.g, mat), backMesh = new THREE.Mesh(back.g, mat);
   faceMesh.frustumCulled = false; backMesh.frustumCulled = false; faceMesh.receiveShadow = true;
   scene.add(faceMesh, backMesh);
@@ -118,17 +118,27 @@ export function createWave(scene: THREE.Scene) {
         face.pos[o] = x; face.pos[o + 1] = y; face.pos[o + 2] = z;
         // colour
         if (j < FLAT) {
-          tmp.copy(flatC);
+          // the flat water: varied, not one flat colour, and it darkens into the trough over the last 4 m so the face rises out
+          // of it in one curve with no crease
+          const n = noise1(x * 0.23 + z * 0.4 + t * 0.15), n2 = noise1(x * 0.9 - z * 0.7 - t * 0.6);
+          tmp.copy(flatC).multiplyScalar(0.9 + 0.14 * n + 0.06 * n2).lerp(deep, Math.max(0, 1 - z / 4) * 0.9);
           if (broken) tmp.lerp(foam, foamK * Math.max(0, Math.min(1, 1.4 - z / (2.5 - d * 0.35))) * (0.75 + 0.25 * noise1(x * 0.5 + z)));
         } else {
-          const streak = 1 + 0.07 * Math.sin((j - FLAT) * 0.9 - t * 7 + noise1(x * 0.35) * 6);
-          if (k < 0.3) tmp.copy(deep).lerp(mid, k / 0.3);
-          else if (k < 0.75) tmp.copy(mid).lerp(lipC, (k - 0.3) / 0.45);
-          else tmp.copy(lipC);
-          tmp.multiplyScalar(streak);
-          const edge = Math.max(0, (k - 0.9) / 0.1);           // foam on the lip's edge
+          // along the profile: ang = 0 in the trough, pi at the crest, then the lip throwing over and falling to its landing
+          const ang = Math.min((j - FLAT) / (FACE - 1) * SPAN_MAX, span), flow = Math.sin(ang * 7 - t * 6 + noise1(x * 0.35) * 6);
+          if (ang <= Math.PI) {
+            // the face: deep in the trough, clearer up the face, glowing thin and turquoise near the crest where the sun comes through
+            const h = ang / Math.PI;
+            if (h < 0.45) tmp.copy(deep).lerp(mid, h / 0.45); else tmp.copy(mid).lerp(lipC, (h - 0.45) / 0.55);
+            tmp.multiplyScalar(1 + 0.06 * flow);
+          } else {
+            // the curtain: thin and bright as it leaves the crest, thickening and darker as it falls, with streaks running down it
+            const c = Math.min(1, (ang - Math.PI) / Math.max(0.3, span - Math.PI));
+            tmp.copy(lipC).lerp(curtain, c * 0.85).multiplyScalar(1 + 0.1 * Math.sin(ang * 11 + t * 9 + noise1(x * 0.6 + c * 3) * 5));
+          }
+          const edge = Math.max(0, (k - 0.92) / 0.08);         // foam where the lip lands
           const pitch = Math.max(0, 1 - d / 2.5) * Math.max(0, (k - 0.55) / 0.45);   // the lip about to land: white
-          tmp.lerp(foam, Math.min(1, edge * 0.85 + pitch * 0.7));
+          tmp.lerp(foam, Math.min(1, edge * 0.8 * (0.6 + 0.4 * noise1(x * 1.7 + t * 3)) + pitch * 0.7));
           if (broken) tmp.lerp(foam, Math.min(1, 0.35 + foamK * 0.65)).lerp(lipC, 0.12 * noise1(x + j));
         }
         face.col[o] = tmp.r; face.col[o + 1] = tmp.g; face.col[o + 2] = tmp.b;

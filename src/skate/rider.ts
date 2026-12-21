@@ -10,6 +10,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import riderUrl from '../assets/rider.glb?url';
 import { DECK } from './board';
 import { Tube, ring, type Capsule } from './cloth';
+import { Hair } from './hair';
 import type { Motion } from './motion';
 
 export const RIDER_H = 1.78;
@@ -32,12 +33,44 @@ export interface Pose {
    *  phase 0..1 through it; the body faces the rider frame's nose (-z). */
   clip?: { name: string; phase: number };
   /** While a clip plays, one arm reaches for a world point instead (the skim run: the hand on the board's rail); the elbow bends toward pole. */
-  hold?: { left: boolean; target: THREE.Vector3; pole: THREE.Vector3 };
+  hold?: { left: boolean; target: THREE.Vector3; pole: THREE.Vector3 }[];
 }
 
 type Chain = { a: THREE.Object3D | null; b: THREE.Object3D | null; c: THREE.Object3D | null };
 
-export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
+/** outfit 'skate': tee, dark trousers, white shoes (the skate game). 'skim': t-shirt, board shorts, bare feet, long blond hair. */
+export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, opts: { outfit?: 'skate' | 'skim' } = {}) {
+  const skim = opts.outfit === 'skim';
+  let hairSim: Hair | null = null;
+  const headVerts: { m: THREE.SkinnedMesh; scalp: number[]; face: number[] }[] = [];
+  /** Build the hair from the posed head mesh itself (skinned vertex positions), so it sits on the head whatever the rig's
+   *  bone conventions: centre = middle of the scalp less a radius, forward = from the scalp toward the face. */
+  function initHair() {
+    if (!head || !headVerts.length) return;
+    const hb = head as THREE.Object3D; root.updateMatrixWorld(true);
+    const w = new THREE.Vector3(), sc = new THREE.Vector3(), fc = new THREE.Vector3(); let ns = 0, nf = 0, top = -1e9;
+    for (const hv of headVerts) {
+      hv.m.skeleton.update();
+      for (const i of hv.scalp) { hv.m.getVertexPosition(i, w).applyMatrix4(hv.m.matrixWorld); sc.add(w); ns++; }
+      for (const i of hv.face) { hv.m.getVertexPosition(i, w).applyMatrix4(hv.m.matrixWorld); fc.add(w); nf++; }
+    }
+    sc.divideScalar(ns); fc.divideScalar(Math.max(1, nf));
+    const upW = new THREE.Vector3(0, 1, 0).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()));
+    for (const hv of headVerts) for (const i of hv.scalp) { hv.m.getVertexPosition(i, w).applyMatrix4(hv.m.matrixWorld); top = Math.max(top, w.dot(upW)); }
+    const R = 0.104, cW = sc.clone().addScaledVector(upW, top - sc.dot(upW) - R * 1.02);
+    const fwdW = fc.clone().sub(sc); fwdW.addScaledVector(upW, -fwdW.dot(upW)); if (fwdW.lengthSq() < 1e-8) fwdW.set(0, 0, -1); fwdW.normalize();
+    hb.updateMatrixWorld(true);
+    const inv = hb.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const cL = hb.worldToLocal(cW.clone()), fL = fwdW.applyQuaternion(inv).normalize(), uL = upW.clone().applyQuaternion(inv).normalize();
+    const sh = [arms.L.a, arms.R.a].filter(Boolean) as THREE.Object3D[];
+    const tmpA = sh.map(() => new THREE.Vector3()), back = new THREE.Vector3();
+    hairSim = new Hair(hb, cL, R, fL, uL, () => {
+      const out = sh.map((b, i) => ({ c: b.getWorldPosition(tmpA[i]), r: 0.075 }));
+      if (spine3) { spine3.getWorldPosition(back); out.push({ c: back, r: 0.13 }); }
+      return out;
+    }, { strands: 96, segs: 8, length: 0.42, steady: 0.55, width: 0.038 });
+    parent.parent!.add(hairSim.mesh);
+  }
   const root = new THREE.Group(); parent.add(root);           // board flat frame (ground under the board's middle)
   const body = new THREE.Group(); root.add(body);              // turned side-on, lowered by the crouch
   const model = new THREE.Group(); body.add(model);
@@ -54,7 +87,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
   let hipH = 0.95;
   const clothes: Tube[] = [];
   const fingers: THREE.Object3D[] = [];
-  const teeCol = () => new THREE.Color(0xe9e4da), pantsCol = () => new THREE.Color(0x2c3340);
+  const teeCol = () => new THREE.Color(skim ? 0xdedbd2 : 0xe9e4da), pantsCol = () => new THREE.Color(skim ? 0x22405a : 0x2c3340);
   /** The loose tee (chest to below the hips) and two baggy trouser legs (mid thigh to the ankle, tied loosely at the cuff). */
   function buildClothes(tee: THREE.Color, pants: THREE.Color) {
     model.updateMatrixWorld(true);
@@ -75,6 +108,19 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     ], maxDist: (v) => 0.005 + 0.06 * Math.pow(v, 1.5), backstop: 0.005, drive: 0.04, inertia: 0.28, colliders: [torso, belly, ...thighCaps], drag: 2.2, turb: 0.4 }, cloth(tee));
     clothes.push(t); parent.parent!.add(t.mesh);
     // trousers: sewn at mid thigh, shaped through the knee (so a bent leg stays a leg), loose at the ankle (~4 cm of flap)
+    if (skim) {
+      // board shorts: sewn at the hip, loose and flappy to just above the knee (wide legs that the wind gets under)
+      for (const l of [legs.L, legs.R]) {
+        const hipP = wp(l.a!), kneeP = wp(l.b!);
+        const leg = new Tube({ cols: 16, rows: 6, anchors: [
+          { bone: l.a!, row: 0, ring: ring(16, hipP.clone().lerp(kneeP, 0.04), ax, 0.098, az, 0.1) },
+          { bone: l.a!, row: 5, ring: ring(16, hipP.clone().lerp(kneeP, 0.82), ax, 0.092, az, 0.092) },
+        ], maxDist: (v) => 0.006 + 0.045 * Math.pow(v, 1.4), backstop: 0.006, drive: 0.05, inertia: 0.3,
+          colliders: [{ a: l.a!, b: l.b!, r: 0.068 }], drag: 2.2, turb: 0.5 }, cloth(pants));
+        clothes.push(leg); parent.parent!.add(leg.mesh);
+      }
+      return;
+    }
     for (const l of [legs.L, legs.R]) {
       const hipP = wp(l.a!), kneeP = wp(l.b!), ankleP = wp(l.c!);
       const leg = new Tube({ cols: 14, rows: 9, anchors: [
@@ -96,7 +142,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     model.add(scn); scn.updateMatrixWorld(true);
     // plain clothes, painted by height in the bind pose
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
-    const shoe = new THREE.Color(0xf1efe9), sole = new THREE.Color(0x2a2a2a), pants = new THREE.Color(0x2c3340), tee = new THREE.Color(0xe9e4da), skin = new THREE.Color(0xc89878), hair = new THREE.Color(0x2a211b);
+    const shoe = new THREE.Color(0xf1efe9), sole = new THREE.Color(0x2a2a2a), pants = pantsCol(), tee = teeCol(), skin = new THREE.Color(skim ? 0xbf8661 : 0xc89878), hair = new THREE.Color(skim ? 0xc9a35a : 0x2a211b);
     // the raw vertex positions (bind space through each mesh's matrixWorld) give the figure's own extent: paint relative to it
     const meshes: THREE.SkinnedMesh[] = [];
     scn.traverse((o) => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) meshes.push(o as THREE.SkinnedMesh); });
@@ -108,7 +154,9 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
       for (let i = 0; i < P.count; i++) {
         v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld);
         const y = (v.y - ext.min.y) / H, ax = Math.abs(v.x - cx) / H;
-        const col = y < 0.012 ? sole : y < 0.06 ? shoe : y < 0.555 ? pants : ax > 0.3 ? skin : y > 0.94 ? hair : y > 0.83 ? skin : tee;
+        const col = skim
+          ? (y < 0.33 ? skin : y < 0.555 ? pants : ax > 0.3 ? skin : y > 0.94 ? hair : y > 0.83 ? skin : tee)   // bare feet and shins, board shorts, blond
+          : (y < 0.012 ? sole : y < 0.06 ? shoe : y < 0.555 ? pants : ax > 0.3 ? skin : y > 0.94 ? hair : y > 0.83 ? skin : tee);
         c.set([col.r, col.g, col.b], i * 3);
       }
       m.geometry.setAttribute('color', new THREE.BufferAttribute(c, 3));
@@ -135,6 +183,19 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     if (/debug/.test(location.hash)) console.log('bones', [spine1, spine3, neck, head, toes.L, legs.L.a, arms.L.a].map((o) => (o as THREE.Object3D | null)?.name).join(' | '));
     ready = !!(legs.L.a && legs.L.b && legs.L.c && legs.R.a && legs.R.b && legs.R.c);
     if (ready && spine3 && spine1 && !/noclothes/.test(location.hash)) buildClothes(teeCol(), pantsCol());
+    if (ready && skim && head) {
+      // remember which vertices are the scalp and which the face (bind pose, relative heights), to place the hair on the
+      // first posed frame (see initHair)
+      for (const m of meshes) {
+        const P = m.geometry.attributes.position, sc: number[] = [], fc: number[] = [];
+        for (let i = 0; i < P.count; i++) {
+          v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld);
+          const y = (v.y - ext.min.y) / H, ax = Math.abs(v.x - cx) / H;
+          if (y > 0.93) sc.push(i); else if (y > 0.86 && y < 0.91 && ax < 0.06) fc.push(i);
+        }
+        if (sc.length) headVerts.push({ m, scalp: sc, face: fc });
+      }
+    }
   }).catch((e) => console.error('rider failed to load', e));
 
   // scratch
@@ -202,7 +263,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
         if (playing !== ac) { playing?.stop(); playing = ac; ac.reset(); ac.enabled = true; ac.setEffectiveWeight(1); ac.play(); }
         body.quaternion.setFromAxisAngle(Y, Math.PI); body.position.set(0, 0, 0);
         ac.time = Math.max(0, Math.min(ac.getClip().duration - 1e-3, p.clip.phase * ac.getClip().duration)); mixer.update(0);
-        if (p.hold) { root.updateMatrixWorld(true); twoBone(p.hold.left ? arms.L : arms.R, p.hold.target, p.hold.pole); }
+        if (p.hold) { root.updateMatrixWorld(true); for (const hd of p.hold) twoBone(hd.left ? arms.L : arms.R, hd.target, hd.pole); }
         return;
       }
       if (playing) { playing.stop(); playing.enabled = false; playing = null; }
@@ -287,6 +348,8 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D) {
     /** World position of the head (first-person camera). */
     headWorld(out: THREE.Vector3) { if (head) (head as THREE.Object3D).getWorldPosition(out); else root.getWorldPosition(out).setY(1.6); return out; },
     /** Step the clothes (after update has posed the bones). */
-    clothStep(dt: number) { const r = root.getWorldPosition(new THREE.Vector3()); for (const c of clothes) c.step(Math.min(dt, 1 / 30), r); },
+    clothStep(dt: number) { const r = root.getWorldPosition(new THREE.Vector3()); for (const c of clothes) c.step(Math.min(dt, 1 / 30), r); if (skim && !hairSim && ready && headVerts.length) initHair(); hairSim?.step(Math.min(dt, 1 / 30)); },
+    /** Air moving past the rider (m/s, world: minus the rider's velocity): the clothes and hair stream back and flutter. */
+    setWind(x: number, y: number, z: number) { for (const c of clothes) c.wind.set(x, y, z); hairSim?.wind.set(x, y, z); },
   };
 }
