@@ -49,19 +49,30 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
       };
       home(); addEventListener('resize', home);
       const st = { x: 0, y: 0, id: -1, ox: 0, oy: 0 };
+      const FOLLOW = R * 1.3;   // past this the stick's centre slides after the thumb, so it never falls behind
       const mv = (e: PointerEvent) => {
-        let dx = e.clientX - st.ox, dy = e.clientY - st.oy; const m = Math.hypot(dx, dy);
+        let dx = e.clientX - st.ox, dy = e.clientY - st.oy; let m = Math.hypot(dx, dy);
+        if (m > FOLLOW) {   // the thumb ran off the ring: drag the ring along under it
+          st.ox += dx / m * (m - FOLLOW); st.oy += dy / m * (m - FOLLOW);
+          ring.style.left = `${st.ox - SIZE / 2}px`; ring.style.top = `${st.oy - SIZE / 2}px`;
+          dx = e.clientX - st.ox; dy = e.clientY - st.oy; m = FOLLOW;
+        }
         if (m > R) { dx = dx / m * R; dy = dy / m * R; }
         st.x = dx / R; st.y = dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`;
       };
+      const release = () => { st.id = -1; st.x = st.y = 0; knob.style.transform = ''; home(); };
       zone.addEventListener('pointerdown', (e) => {
-        if (st.id !== -1) return; st.id = e.pointerId; zone.setPointerCapture(e.pointerId);
+        // one thumb per stick: a new touch on this side always takes the stick, even if the phone never told us the
+        // last thumb lifted (iOS can drop that), so the stick can never get stuck holding a finger that is gone
+        if (st.id !== -1 && st.id !== e.pointerId) { try { zone.releasePointerCapture(st.id); } catch { /* already gone */ } }
+        st.id = e.pointerId; try { zone.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
         st.ox = e.clientX; st.oy = e.clientY;   // the stick centres under the thumb wherever it lands
         ring.style.left = `${st.ox - SIZE / 2}px`; ring.style.top = `${st.oy - SIZE / 2}px`; ring.style.opacity = '1'; mv(e); e.preventDefault();
       });
       zone.addEventListener('pointermove', (e) => { if (e.pointerId === st.id) mv(e); });
-      const up = (e: PointerEvent) => { if (e.pointerId !== st.id) return; st.id = -1; st.x = st.y = 0; knob.style.transform = ''; home(); };
-      zone.addEventListener('pointerup', up); zone.addEventListener('pointercancel', up);
+      const up = (e: PointerEvent) => { if (e.pointerId === st.id) release(); };
+      zone.addEventListener('pointerup', up); zone.addEventListener('pointercancel', up); zone.addEventListener('lostpointercapture', up);
+      addEventListener('blur', release); document.addEventListener('visibilitychange', release);
       return st;
     };
     const sl = mkStick('left'), sr = mkStick('right');
