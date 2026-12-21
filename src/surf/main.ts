@@ -14,10 +14,13 @@ import type { SkateInput } from '../skate/sim';
 import { newSurfer, stepSurfer, startRun, place, SP } from './sim';
 import { createWave, createBeach } from './waveMesh';
 import { makeSkimboard, SKIM } from './skimboard';
-import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY } from './wave';
+import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY, peelAt } from './wave';
 
+// phones: a lower pixel-ratio cap, a smaller shadow map, and the resolution steps down (and back up) with the frame time
+const PHONE = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const renderer = new THREE.WebGPURenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+let pixelRatio = Math.min(devicePixelRatio, PHONE ? 1.5 : 2);
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true;
@@ -38,7 +41,7 @@ addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); ca
 scene.add(new THREE.HemisphereLight(0xe8f6ff, 0x2a6f80, 1.5));
 const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
 const SUN = new THREE.Vector3(0.35, 1, 0.55).normalize();   // over the beach, so the lip glows and the face is lit
-sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+sun.castShadow = true; sun.shadow.mapSize.set(PHONE ? 1024 : 2048, PHONE ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near: 0.5, far: 50 });
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
@@ -77,8 +80,8 @@ const pumpBox = css(document.createElement('div'), 'display:flex;align-items:cen
 const pumpBar = css(document.createElement('div'), 'width:90px;height:8px;border-radius:4px;background:rgba(255,255,255,0.25);overflow:hidden');
 const pumpFill = css(document.createElement('div'), 'height:100%;width:0;background:#7ff0e0;border-radius:4px');
 pumpBar.appendChild(pumpFill); pumpBox.append('PUMP', pumpBar);
-const stanceEl = document.createElement('span'), slideEl = document.createElement('span');
-meter.append(stanceEl, pumpBox, slideEl);
+const stanceEl = document.createElement('span'), slideEl = document.createElement('span'), paceEl = document.createElement('span');
+meter.append(stanceEl, pumpBox, paceEl, slideEl);
 document.body.append(hud, tubeEl, stat, hintEl, meter);
 
 // ---- menu ----
@@ -102,7 +105,7 @@ const paintMenu = () => {
   <div><b>Carve</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, Q / E)'}.</div>
   <div><b>Wide stance</b>: sticks apart up and down (front foot up, back foot down). Steadier, and the board can go fully sideways.</div>
   <div><b>Hydroplane sideways</b>: push the sticks apart sideways (${fr} stick ${fr}, ${bk} stick ${bk}), or toward each other for the other way. On the wave face the board lets go and runs down it fast; on flat water it scrubs speed. Hold it fully round with a wide stance for a 180 slide. Swing it back straight for a kick.</div>
-  <div><b>Pump</b>: swing <i>both</i> sticks left and right together, about one swing a second, in time. The PUMP bar lights on each swing; one stick alone barely counts. You need it to keep up with the barrel.</div>
+  <div><b>Pump</b>: swing <i>both</i> sticks left and right together, about two swings a second, in time. Each good pump adds up to 13% speed, most when you are low on the face or heading down it (pumping while you climb is worth half). The PUMP bar lights and the phone buzzes on each one; one stick alone barely counts. PACE shows your speed against the wave: under 1.0x the curl is catching you. Pumping tops out at about 1.35x, so stall to sit back in the barrel.</div>
   <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper.</div>
   <div style="margin-bottom:14px"><b>Air</b>: pop = push the ${bk} stick <i>straight</i> down and let go (carving never pops). In the air, flick the ${fr} stick on its own for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
@@ -125,7 +128,7 @@ const motion = newMotion();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
 type View = 'behind' | 'wide';
 let view: View = localStorage.getItem('descent.surfview') === 'wide' ? 'wide' : 'behind';
-let lastSlide = false;
+let lastSlide = false, pumpKick = 0, pumpSpray = 0;
 
 function step(dt: number) {
   const gp = navigator.getGamepads?.().find((g) => g), st = !!gp?.buttons[9]?.pressed; if (st && !padStart) setMenu(!menuOpen); padStart = st;
@@ -147,6 +150,8 @@ function step(dt: number) {
   if (!wasGround && s.grounded && !ev.some((k) => k.kind === 'land' || k.kind === 'bail') && s.bailT <= 0 && wasMode !== 'drop') mev.push({ kind: 'land', vy: s.landVy, sketch: 0 });
   const sliding = Math.abs(s.slideA) > 0.6;
   if (sliding && !lastSlide) sound.scrape(); lastSlide = sliding;
+  // a pump you can feel: the knees compress into it and spring back, a rush of water, and the view kicks wider (render)
+  if (s.pump.glow === 1 && s.pump.q > 0.15 && s.mode === 'face') { motion.crouchV += 0.5 + 0.9 * s.pump.q; sound.whoosh(s.pump.q); pumpKick = Math.max(pumpKick, s.pump.q); pumpSpray = 6 + Math.round(10 * s.pump.q); try { navigator.vibrate?.(8 + Math.round(14 * s.pump.q)); } catch { /* no haptics */ } }
   stepMotion(motion, s, mev, dt);
   const onBoard = s.mode === 'face' || s.mode === 'hop' || s.mode === 'launch';
   // water noise: the hiss of the board, louder in a slide or a hard carve
@@ -188,8 +193,20 @@ function keepDry(c: THREE.Vector3) {
   else c.y = Math.max(c.y, 0.3);
 }
 
+let slowT = 0, fastT = 0;
+/** Dynamic resolution: if frames run slower than ~50 fps for a second, drop the pixel ratio a step (down to 1); if they run
+ *  comfortably fast for a few seconds, raise it back toward the cap. Keeps a phone smooth and cooler. */
+function adaptResolution(fdt: number) {
+  if (document.visibilityState !== 'visible') return;
+  const cap = Math.min(devicePixelRatio, PHONE ? 1.5 : 2);
+  if (fdt > 1 / 50) { slowT += fdt; fastT = 0; } else if (fdt < 1 / 58) { fastT += fdt; slowT = Math.max(0, slowT - fdt * 0.5); }
+  if (slowT > 1 && pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - 0.25); renderer.setPixelRatio(pixelRatio); slowT = 0; }
+  else if (fastT > 4 && pixelRatio < cap) { pixelRatio = Math.min(cap, pixelRatio + 0.25); renderer.setPixelRatio(pixelRatio); fastT = 0; }
+}
+
 function render() {
   const n = performance.now(), fdt = Math.max(1 / 240, Math.min(0.1, (n - lastFrame) / 1000)); lastFrame = n; clock += fdt;
+  adaptResolution(fdt);
   wave.update(s.x, s.curlX, clock, fdt);
   beach.update(s.x, clock);
   const R = s.R, top = sTop(R), f = facePoint(Math.min(s.sx, top), R);
@@ -269,6 +286,12 @@ function render() {
     }
     if (s.sx < 0 && Math.random() < 0.7) wave.emit(s.x - tdir.x * 0.6, s.y + 0.02, s.z - tdir.z * 0.6, -tdir.x * 0.6 + (Math.random() - 0.5), 0.6 + Math.random() * 0.6, -tdir.z * 0.6 + (Math.random() - 0.5), 0.35);
   }
+  // a pump throws a burst of spray off both rails
+  if (pumpSpray > 0 && !onFoot) {
+    const tdir = new THREE.Vector3(Math.cos(s.th), Math.sin(s.th) * f.ty, Math.sin(s.th) * f.tz);
+    for (let k = 0; k < pumpSpray; k++) { const sd = k % 2 ? 1 : -1, lat = right.clone().multiplyScalar(sd * (0.6 + Math.random())); wave.emit(s.x, s.y + 0.05, s.z, tdir.x * s.V * 0.3 + lat.x, 1 + Math.random() * 2, tdir.z * s.V * 0.3 + lat.z + nrm.z, 0.45); }
+    pumpSpray = 0;
+  }
   if (s.mode === 'drop' && s.dropT < 0.05) for (let k = 0; k < 14; k++) wave.emit(s.bX, s.bY + 0.02, s.bZ, (Math.random() - 0.5) * 2, 0.5 + Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.4);
   // ---- camera ----
   let want: THREE.Vector3, look: THREE.Vector3;
@@ -297,7 +320,8 @@ function render() {
   keepDry(camPos);   // the eased position too, so the camera never cuts through the lip on its way round
   camLook.lerp(look, 1 - Math.exp(-9 * fdt));
   camera.position.copy(camPos); camera.lookAt(camLook);
-  const fov = 72 + Math.min(10, Math.max(0, s.V - 8) * 1.2); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 3 * fdt); camera.updateProjectionMatrix(); }
+  pumpKick = Math.max(0, pumpKick - fdt * 2.5);
+  const fov = 72 + Math.min(12, Math.max(0, s.V - 7) * 1.3) + pumpKick * 3; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 3 * fdt); camera.updateProjectionMatrix(); }
   // ---- HUD ----
   const last = s.last;
   if (last && last.t < 2.4) { trickEl.textContent = last.name; sub.textContent = last.points ? `+${last.points}` : s.bailT > 0 ? 'Back up the beach in a moment' : ''; hud.style.opacity = last.t < 2 ? '1' : '0'; }
@@ -311,6 +335,10 @@ function render() {
   meter.style.opacity = onFoot ? '0' : '1';
   pumpFill.style.width = `${Math.round(s.pump.glow * s.pump.q * 100)}%`;
   stanceEl.textContent = s.spread > 0.45 ? 'WIDE' : '';
+  // your speed against the wave's: under 1.0x the curl is catching you, over it you are pulling away
+  const pace = s.V / Math.max(1, peelAt(s.curlX));
+  paceEl.textContent = s.sx > 0 && !onFoot ? `PACE ${pace.toFixed(1)}x` : '';
+  paceEl.style.color = pace >= 1 ? '#7ff0e0' : pace > 0.85 ? '#fff' : '#ffb08a';
   slideEl.textContent = Math.abs(s.slideA) > 0.35 ? `SLIDE ${Math.round(Math.abs(s.slideA) * 57.3)}°` : '';
   const dbg = /debug/.test(location.hash) ? `   ${s.mode} ${s.surface} d ${s.d.toFixed(1)} s ${s.sx.toFixed(2)} th ${s.th.toFixed(2)}` : '';
   stat.textContent = `${(s.V * 3.6).toFixed(0)} km/h   ride ${s.rideScore}   best ${s.bestRide}   total ${s.score}   barrel ${s.bestTube.toFixed(1)} s${dbg}`;

@@ -75,8 +75,8 @@ const skimmer = (pump: boolean) => { let t = 0, dropped = false; return (s: Surf
   const wantS = sTop(s.R) * 0.4;
   const wantTh = s.sx < -3 ? 0.8 : s.sx < 0.3 ? 0.45 : Math.max(-0.6, Math.min(0.6, -(s.sx - wantS) * 0.8));
   const turn = Math.max(-1, Math.min(1, (s.th - wantTh) * 2.5));
-  const x = Math.max(-1, Math.min(1, turn * 0.5 + (pump && s.sx > 0 && s.V < peelAt(s.curlX) + 0.5 ? pumpX(t) : 0)));
-  return I({ left: { x, y: 0 }, right: { x, y: 0 }, brake: s.sx > 0 && s.d > 11 && s.V > peelAt(s.curlX) + 1 });
+  const x = Math.max(-1, Math.min(1, turn * 0.7 + (pump && s.sx > 0 && s.sx < sTop(s.R) * 0.6 && s.d < 10 && s.V < peelAt(s.curlX) + 0.5 ? pumpX(t) * 0.8 : 0)));
+  return I({ left: { x, y: 0 }, right: { x, y: 0 }, brake: s.sx > 0 && s.d > 11 && s.V > peelAt(s.curlX) });
 }; };
 
 describe('skim', () => {

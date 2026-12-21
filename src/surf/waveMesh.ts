@@ -8,8 +8,11 @@ import * as THREE from 'three/webgpu';
 import { vertexColor } from 'three/tsl';
 import { radiusAt, spanAt, profilePoint, TAU, SHORE, SHEET, BEACH_SLOPE } from './wave';
 
-const COLS = 230, BACK = 50;          // columns (1 m apart), columns kept behind the rider
-const FLAT = 10, FACE = 72;           // rows: the flat in front of the trough, then the face and lip
+// columns: 1 m apart near the rider (30 m behind to 40 m ahead), 3 m apart further out where the fog softens it (60 m more
+// behind for the wide view looking back at the curl, 150 m ahead), each tier snapped to its own grid so nothing swims
+const NEAR_B = 30, NEAR_F = 40, FAR = 3, BACK_N = 20, FWD_N = 50;
+const COLS = BACK_N + NEAR_B + NEAR_F + FWD_N;
+const FLAT = 10, FACE = 64;           // rows: the flat in front of the trough, then the face and lip
 const ROWS = FLAT + FACE;
 const BROWS = 12;                    // back of the wave
 const SPAN_MAX = 1.9 * Math.PI;      // the widest the inside profile ever sweeps (spanAt just ahead of the curl)
@@ -21,19 +24,41 @@ const noise1 = (x: number) => { const i = Math.floor(x), f = x - i, u = f * f * 
 
 function strip(cols: number, rows: number) {
   const g = new THREE.BufferGeometry();
-  const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3);
+  const pos = new Float32Array(cols * rows * 3), col = new Float32Array(cols * rows * 3), nor = new Float32Array(cols * rows * 3);
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   const idx: number[] = [];
   for (let i = 0; i < cols - 1; i++) for (let j = 0; j < rows - 1; j++) {
     const a = i * rows + j, b = (i + 1) * rows + j;
     idx.push(a, b, a + 1, b, b + 1, a + 1);
   }
   g.setIndex(idx);
-  return { g, pos, col };
+  return { g, pos, col, nor };
+}
+
+/** Normals straight from each column's profile (perpendicular to it in the cross-section), far cheaper than recomputing them
+ *  from the triangles every frame (that was half the frame's wave cost). */
+function profileNormals(pos: Float32Array, nor: Float32Array, i: number, rows: number) {
+  let lz = 0, ly = 1;
+  for (let j = 0; j < rows; j++) {
+    const a = (i * rows + Math.max(0, j - 1)) * 3, b = (i * rows + Math.min(rows - 1, j + 1)) * 3;
+    const tz = pos[b + 2] - pos[a + 2], ty = pos[b + 1] - pos[a + 1], l = Math.hypot(tz, ty);
+    if (l > 1e-5) { lz = ty / l; ly = -tz / l; }   // folded rows (the lip's edge) keep the last good normal
+    const o = (i * rows + j) * 3; nor[o] = 0; nor[o + 1] = ly; nor[o + 2] = lz;
+  }
+}
+
+/** The x of every column for a rider at riderX (see the tiers above). */
+function columnXs(riderX: number, out: Float64Array) {
+  const n0 = Math.floor(riderX) - NEAR_B, b0 = Math.floor((n0 - 1) / FAR) * FAR, f0 = Math.ceil((n0 + NEAR_B + NEAR_F) / FAR) * FAR;
+  for (let k = 0; k < BACK_N; k++) out[k] = b0 - (BACK_N - 1 - k) * FAR;
+  for (let k = 0; k < NEAR_B + NEAR_F; k++) out[BACK_N + k] = n0 + k;
+  for (let k = 0; k < FWD_N; k++) out[BACK_N + NEAR_B + NEAR_F + k] = f0 + k * FAR;
 }
 
 export function createWave(scene: THREE.Scene) {
   const face = strip(COLS, ROWS), back = strip(COLS, BROWS);
+  const xs = new Float64Array(COLS);
   // sunlight through the water: the colour glows a little on its own, so the inside of the tube reads bright turquoise, not black
   const mat = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.05, side: THREE.DoubleSide });
   mat.emissiveNode = vertexColor().mul(0.4);
@@ -58,9 +83,9 @@ export function createWave(scene: THREE.Scene) {
 
   /** Rebuild around the rider. t = seconds (the water streaks), curlX = where it breaks. */
   function update(riderX: number, curlX: number, t: number, dt: number) {
-    const x0 = Math.floor(riderX) - BACK;
+    columnXs(riderX, xs);
     for (let i = 0; i < COLS; i++) {
-      const x = x0 + i, d = x - curlX, R0 = radiusAt(x);
+      const x = xs[i], d = x - curlX, R0 = radiusAt(x), span1 = i > 0 ? x - xs[i - 1] : 1;
       const broken = d < 0;
       // behind the curl the barrel closes into whitewater over a few metres (no hard seam at the curl): the lip comes down,
       // the foam takes over, and further back the heap slumps lower and its foam runs in over the flats toward the beach
@@ -120,18 +145,19 @@ export function createWave(scene: THREE.Scene) {
         back.pos[o] = x; back.pos[o + 1] = (topY + 0.36) * (1 - sm) - 0.36; back.pos[o + 2] = topZ - R0 * (0.12 * Math.min(1, u * 8) + 3.4 * u);
         tmp.copy(broken ? foam : mid).lerp(flatC, u); back.col[o] = tmp.r; back.col[o + 1] = tmp.g; back.col[o + 2] = tmp.b;
       }
+      profileNormals(face.pos, face.nor, i, ROWS); profileNormals(back.pos, back.nor, i, BROWS);
       // spray: off the lip just ahead of the curl, and the foam ball exploding where it lands
-      if (!broken && d < 22 && Math.random() < 0.5 * dt * 60) {
+      if (!broken && d < 22 && Math.random() < 0.5 * dt * 60 * span1) {
         const [lz, ly] = profilePoint(-Math.PI / 2 - span, R, span);
         emit(x, ly, lz, (Math.random() - 0.3) * 1.5, 0.5 + Math.random(), -1 - Math.random() * 2, 0.6 + Math.random() * 0.5);
       }
-      if (d > -3 && d < 0.5 && Math.random() < 3 * dt * 60) {
+      if (d > -3 && d < 0.5 && Math.random() < 3 * dt * 60 * span1) {
         emit(x + Math.random(), 0.3 + Math.random() * R0, (Math.random() - 0.3) * R0 * 1.4, 2 + Math.random() * 4, 1 + Math.random() * 3, (Math.random() - 0.5) * 3, 0.5 + Math.random() * 0.6);
       }
     }
     face.g.attributes.position.needsUpdate = true; face.g.attributes.color.needsUpdate = true;
     back.g.attributes.position.needsUpdate = true; back.g.attributes.color.needsUpdate = true;
-    face.g.computeVertexNormals(); back.g.computeVertexNormals();
+    face.g.attributes.normal.needsUpdate = true; back.g.attributes.normal.needsUpdate = true;
     sea.position.x = riderX;
     for (let k = 0; k < N; k++) {
       if (life[k] <= 0) { sp[k * 3 + 1] = -50; continue; }

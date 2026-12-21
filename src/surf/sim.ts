@@ -22,7 +22,7 @@ export const SP = {
   // on the wave
   TURN: 2.7,         // rad/s carve rate at full input
   TURN_ACC: 14,      // rad/s^2
-  THRUST: 3.4,       // m/s^2 the wave's push in the pocket on a vertical face
+  THRUST: 2.7,       // m/s^2 the wave's push in the pocket on a vertical face
   BASE: 0.5,         // m/s^2 push anywhere on the face
   DRAG: 0.019,       // per metre, water drag (V^2)
   FRICTION: 0.35,    // m/s^2 on the wave
@@ -56,7 +56,13 @@ export const SP = {
   DROP_AHEAD: 0.9,   // m the board lands ahead (about a stride)
   STEP_KEEP: 0.93,   // share of run speed kept stepping on (a clean one-step mount)
   // the two-stick pump
-  PUMP_DV: 0.85,     // m/s per clean swing at full quality, in the pocket
+  // pumping (docs/SKIM-PHYSICS.md, pump research): a good pump multiplies speed by 6-10% (skateboard pumping studies: about
+  // 16% more energy, 7-8% more speed a pump), best timed on the drop; a small fixed part helps at low speed; it fades out as
+  // you pass 1.2-1.6x the wave's peel speed (what a surfer needs to stay with the curl), so you can outrun the pocket but not
+  // the whole wave
+  PUMP_PCT: 0.13,    // share of speed added by a perfect pump timed on the drop, in the pocket
+  PUMP_DV: 0.5,      // m/s fixed part of a perfect pump
+  PUMP_PACE: 1.35,   // x peel speed where pumping stops adding
   PUMP_HALF: 0.42,   // s: the ideal time from one side to the other (about 1.2 full pumps a second)
   // the sideways hydroplane
   SLIDE_RATE: 6.5,   // rad/s the board swings round
@@ -91,6 +97,8 @@ export interface Surfer extends Skater {
   slideHold: number; slide180: number; slideMax: number; slideT: number;
   pump: PumpState;
   pumpQ: number;     // 0..1 the last swing's quality (HUD)
+  pumpOn: number;    // 0..1 how much you are in a pumping rhythm right now (decays without good swings)
+  steerAvg: number;  // the slow part of the steering (what you mean to do, under the pump's swing)
   runPhase: number;  // 0..1 through a stride (rider animation)
   stepSide: number;  // the last stick step (-1 left, +1 right)
   bS: number; bX: number; bV: number; bY: number; bZ: number;   // the dropped board, while it is not under the feet
@@ -107,7 +115,7 @@ export function newSurfer(goofy = false): Surfer {
   const s = newSkater(goofy) as Surfer;
   Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
-    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0,
+    spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0, pumpOn: 0, steerAvg: 0,
     runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, gateN: false, gateT: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
   startRun(s, 0);
   return s;
@@ -136,7 +144,7 @@ export function respawn(s: Surfer, curlX: number) {
 function resetRide(s: Surfer) {
   s.h = s.vh = s.ya = s.vya = 0; s.grounded = true; s.bailT = 0; s.fakie = false; s.lean = 0; s.yawVel = 0;
   s.inTube = false; s.tubeT = 0; s.deepT = 0; s.snapArm = 0; s.cutArm = false; s.combo = 0;
-  s.spread = 0; s.slideA = 0; s.slideHold = 0; s.slide180 = 0; s.slideMax = 0; s.slideT = 0; s.pumpQ = 0; s.pump = newPump();
+  s.spread = 0; s.slideA = 0; s.slideHold = 0; s.slide180 = 0; s.slideMax = 0; s.slideT = 0; s.pumpQ = 0; s.pump = newPump(); s.pumpOn = 0; s.steerAvg = 0;
   s.dropT = 0; s.outT = 0; s.rideScore = 0; s.wipe = ''; s.stepSide = 0;
   Object.assign(s.tricks, { phase: 'ride', caught: true, caughtL: true, caughtR: true, flip: 0, flipTarget: 0, shuv: 0, shuvTarget: 0, spin: 0, spinVel: 0 });
 }
@@ -252,7 +260,11 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
 
   const top = sTop(s.R), bk = barrelK(s.d), pk = pocketK(s.d);
   const onFace = s.sx > 0;
-  s.steer = leanInput(tin) * sg;
+  // in a pumping rhythm the swing is a weight shift rail to rail, not a full turn: the fast part of the sticks steers only a
+  // third as hard, the slow part (where you mean to go) fully, so pumping no longer walks you off the face
+  const rawSteer = leanInput(tin) * sg;
+  s.steerAvg += (rawSteer - s.steerAvg) * Math.min(1, dt / 0.3);
+  s.steer = s.steerAvg + (rawSteer - s.steerAvg) * (1 - 0.5 * s.pumpOn);
   const ev = stepTricks(s.tricks, tin, s.mode === 'face', dt);
   for (const e of ev) if (e.kind === 'pop' && s.mode === 'face') {
     const up = s.V * Math.sin(s.th);
@@ -294,16 +306,24 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   const side = Math.abs(Math.sin(s.slideA));
 
   // ---- carving (the rails are the only fins: less bite sideways; a wide stance is steadier and a touch slower to turn) ----
-  const turnAsk = -s.steer * SP.TURN * (s.mode === 'face' ? 1 : 0) * (1 - 0.6 * side) * (1 - 0.2 * s.spread);
+  // the rails only grip so hard: above 8 m/s the turn rate eases off (turn rate = grip / speed), so a carve at speed is a long
+  // drawn line, not a flick from the bottom to the lip
+  const grip = Math.min(1, (8 / Math.max(1, s.V)) ** 0.75);
+  const turnAsk = -s.steer * SP.TURN * grip * (s.mode === 'face' ? 1 : 0) * (1 - 0.6 * side) * (1 - 0.2 * s.spread);
   s.yawVel += clamp(turnAsk - s.yawVel, -SP.TURN_ACC * dt, SP.TURN_ACC * dt);
   if (s.mode !== 'launch') s.th = wrap(s.th + s.yawVel * dt);
   s.lean += ((s.mode === 'face' ? clamp(-s.yawVel * 0.2, -0.55, 0.55) : 0) - s.lean) * Math.min(1, 9 * dt);
 
   // ---- the pump: both feet swung rail to rail in a rhythm ----
   const pq = readPump(s.pump, raw.nose, raw.tail, dt);
+  s.pumpOn = pq > 0.25 ? Math.min(1, s.pumpOn + 0.5) : Math.max(0, s.pumpOn - dt * 0.9);
   if (pq > 0 && s.mode === 'face') {
     s.pumpQ = pq;
-    s.V += SP.PUMP_DV * pq * (onFace ? 0.45 + 0.55 * pk : 0.3) * (1 - 0.5 * side);
+    const pace = s.V / peelAt(s.curlX), taper = clamp((SP.PUMP_PACE - pace) / 0.4);
+    // timed on the drop (heading down or across the face) it is worth the most; climbing, about half; on flat water, a little
+    const place = onFace ? (Math.sin(s.th) < 0.15 ? 1 : 0.55) * (0.55 + 0.45 * pk) : 0.3;
+    const k = pq * place * taper * (1 - 0.5 * side);
+    s.V = s.V * (1 + SP.PUMP_PCT * k) + SP.PUMP_DV * k;
   }
 
   // ---- speed: the slope, the wave's push, friction and drag by what is under the board ----
@@ -336,6 +356,8 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
     s.x += s.V * Math.cos(s.th) * dt;
     const slip = onFace && s.mode === 'face' ? SP.LIFT * pk - SP.SLIP * (1 + 1.2 * side) * Math.sin(Math.min(f.incline, Math.PI / 2)) : 0;
     s.sx += (s.V * Math.sin(s.th) + slip) * dt;
+    // the slip down the face is a drop too: the height it loses becomes speed (it used to vanish, so every S-turn bled speed)
+    if (slip < 0) { const drop = -SP.SLIP * (1 + 1.2 * side) * Math.sin(Math.min(f.incline, Math.PI / 2)) * dt; s.V += G * f.dyds * Math.min(-drop, -slip * dt) / Math.max(2, s.V); }
     if (s.mode === 'hop') { s.h += s.vh * dt; s.vh -= G * Math.max(0.45, Math.cos(f.incline)) * dt; s.airT += dt; }
     if (s.sx > top) {
       const up = s.V * Math.sin(s.th);
