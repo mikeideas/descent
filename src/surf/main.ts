@@ -309,3 +309,25 @@ function render() {
 
 const tick = createLoop(step, render);
 renderer.setAnimationLoop(tick);
+
+// ---- new version check: a phone keeps an open tab on the copy it loaded (Safari never reloads it), so when a newer build is
+// live, say so and reload on a tap. Checked when you come back to the tab and once a minute.
+if (import.meta.env.PROD) {
+  const scripts = (html: string) => [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1]).join('|');
+  const mine = Array.from(document.querySelectorAll<HTMLScriptElement>('script[src]')).map((x) => new URL(x.src).pathname).join('|');
+  const banner = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);top:calc(64px + env(safe-area-inset-top));z-index:9;display:none;' +
+    'padding:10px 16px;border-radius:12px;background:#10222a;color:#f2f5f4;font:800 13px system-ui;letter-spacing:.04em;cursor:pointer;touch-action:none');
+  banner.textContent = 'New version ready: tap to reload';
+  banner.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); location.reload(); });
+  document.body.appendChild(banner);
+  const check = async () => {
+    try {
+      const html = await (await fetch(`${location.pathname}?v=${Date.now()}`, { cache: 'no-store' })).text();
+      const live = scripts(html);
+      if (live && mine && live !== mine) banner.style.display = 'block';
+    } catch { /* offline: try later */ }
+  };
+  addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  addEventListener('pageshow', () => check());
+  setInterval(check, 60000);
+}
