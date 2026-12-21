@@ -391,7 +391,10 @@ function stepRun(s: Surfer, inp: SkateInput, tin: TrickInput, brakeEdge: boolean
     if (inp.push) s.V = Math.min(SP.RUN_MAX, s.V + SP.RUN_ACC * dt * Math.max(0.25, 1 - s.V / (SP.RUN_MAX * 1.3)) * 1.6);
     else s.V = Math.max(0, s.V - 1.2 * dt);
     s.V = Math.max(0, s.V - G * f.dyds * Math.sin(s.th) * dt * 0.25);   // the beach helps a little going down
-    const steer = leanInput(tin) * sg;
+    // on foot either stick steers on its own (whichever is pushed further sideways; right = turn right), or the triggers
+    const one = Math.abs(inp.left.x) > Math.abs(inp.right.x) ? inp.left.x : inp.right.x;
+    const steer = Math.abs(inp.turn) > 0.1 ? Math.max(-1, Math.min(1, inp.turn)) : Math.abs(one) > 0.12 ? one : 0;
+    void sg; void tin;
     if (s.V > 0.3) s.th = clamp(s.th - steer * SP.RUN_TURN * dt, 0.18, Math.PI - 0.18);
     s.runPhase = (s.runPhase + dt * (0.6 + s.V * 0.13)) % 1;
     // into the water on foot: wading kills the run

@@ -97,7 +97,7 @@ const paintMenu = () => {
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STANCE</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular (left foot forward)</button><button id="st-g" style="${b(settings.goofy)}">Goofy (right foot forward)</button></div>
   <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot.</div>
-  <div><b>Run</b>: hold RUN (pad A, Space), or step each stick up in turn. Both sticks sideways steers.</div>
+  <div><b>Run</b>: hold RUN (pad A, Space), or step each stick up in turn. Either stick sideways steers.</div>
   <div><b>Drop</b>: on the dark wet sand, DROP (pad B, X), or pop (${bk} stick down, let it snap back). Dry sand stops the board dead; too late and you are wading.</div>
   <div><b>Carve</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, Q / E)'}.</div>
   <div><b>Wide stance</b>: sticks apart up and down (front foot up, back foot down). Steadier, and the board can go fully sideways.</div>

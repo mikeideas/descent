@@ -144,4 +144,14 @@ describe('skim', () => {
     expect(s.fakie).toBe(true);
     expect(s.score).toBeGreaterThan(0);
   });
+  it('on the run either stick alone steers: right turns you right (toward +x), left turns you left', () => {
+    for (const goofy of [false, true]) {
+      const heading = (stick: 'left' | 'right', x: number) => { const s = newSurfer(goofy); run(s, () => I({ push: true, [stick]: { x, y: 0 } }), 1); return s.th; };
+      const straight = (() => { const s = newSurfer(goofy); run(s, () => I({ push: true }), 1); return s.th; })();
+      expect(heading('left', 1)).toBeLessThan(straight - 0.3);
+      expect(heading('right', 1)).toBeLessThan(straight - 0.3);
+      expect(heading('left', -1)).toBeGreaterThan(straight + 0.3);
+      expect(heading('right', -1)).toBeGreaterThan(straight + 0.3);
+    }
+  });
 });
