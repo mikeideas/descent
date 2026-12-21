@@ -110,10 +110,31 @@ function createBillows(scene: THREE.Scene, sunDir: THREE.Vector3) {
 /** Photo water: real photographs of sea foam laid on the wave and carried along by its flow (up the face, over with the lip), so
  *  the detail is a camera's, not a formula's. foamUrl: churning white water from above; laceUrl: thin foam lace on dark water. */
 export interface PhotoWater { foam: THREE.Texture; lace: THREE.Texture }
+export type { PhotoWater as WaterPictures };
 export function loadPhotoWater(foamUrl: string, laceUrl: string): PhotoWater {
   const l = new THREE.TextureLoader(); l.setCrossOrigin('anonymous');
   const t = (u: string) => { const x = l.load(u); x.wrapS = x.wrapT = THREE.MirroredRepeatWrapping; x.colorSpace = THREE.SRGBColorSpace; x.anisotropy = 8; return x; };
   return { foam: t(foamUrl), lace: t(laceUrl) };
+}
+
+/** The same water without downloads: foam drawn once at start-up into two small tiling pictures, from noise that wraps at the edges
+ *  (so it repeats without seams). lace = thin veins of foam (ridges of the noise), churn = thick lumpy white water. */
+export function drawnWater(S = 256): PhotoWater {
+  const P = 8, h = (x: number, y: number, o: number) => { const s = Math.sin(((x % P + P) % P) * 127.1 + ((y % P + P) % P) * 311.7 + o * 74.7) * 43758.5453; return s - Math.floor(s); };
+  const vn = (x: number, y: number, o: number, per: number) => {   // value noise that tiles every `per` cells
+    const X = Math.floor(x), Y = Math.floor(y), u = x - X, v = y - Y, U = u * u * (3 - 2 * u), V = v * v * (3 - 2 * v), w = (a: number, b: number) => h(((a % per) + per) % per, ((b % per) + per) % per, o);
+    return (w(X, Y) * (1 - U) + w(X + 1, Y) * U) * (1 - V) + (w(X, Y + 1) * (1 - U) + w(X + 1, Y + 1) * U) * V;
+  };
+  const fbm = (x: number, y: number, o: number) => { let a = 0, f = 1, t = 0; for (let k = 0; k < 5; k++) { a += vn(x * f, y * f, o + k, P * f) / f ** 0.85; t += 1 / f ** 0.85; f *= 2; } return a / t; };
+  const pic = (fn: (x: number, y: number) => number) => {
+    const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d')!, im = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const l = Math.max(0, Math.min(255, fn(x / S * P, y / S * P) * 255)), o = (y * S + x) * 4; im.data[o] = im.data[o + 1] = im.data[o + 2] = l; im.data[o + 3] = 255; }
+    g.putImageData(im, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+  };
+  return {
+    lace: pic((x, y) => { const r = 1 - Math.abs(fbm(x, y, 1) * 2 - 1), r2 = 1 - Math.abs(fbm(x * 2 + 3, y * 2, 7) * 2 - 1); return Math.pow(r, 9) * 0.85 + Math.pow(r2, 14) * 0.5 + 0.18 * fbm(x * 3, y * 3, 11); }),
+    foam: pic((x, y) => { const a = fbm(x, y, 21), b = fbm(x * 3 + 1, y * 3, 33); return Math.pow(Math.max(0, a * 1.15 - 0.08), 1.4) * 1.1 + b * 0.35 - Math.pow(1 - Math.abs(fbm(x * 1.5, y * 1.5, 41) * 2 - 1), 6) * 0.35; }),
+  };
 }
 
 export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 1, 0.55).normalize(), photo?: PhotoWater) {
@@ -213,7 +234,7 @@ export function createWave(scene: THREE.Scene, sunDir = new THREE.Vector3(0.35, 
         lastZ = z; lastY = y;
         { const ang = j < FLAT ? 0 : Math.min((j - FLAT) / (FACE - 1) * SPAN_MAX, span), q = (i * ROWS + j) * 2;
           // white water: the lip's falling edge, thickening toward the curl; everything behind the curl; its foam running out over the flats
-          const edge = Math.max(0, (k - 0.72) / 0.28), lip = Math.max(edge * 1.0, Math.max(0, (ang - Math.PI * 1.0) / (Math.PI * 0.5)) * Math.min(1, Math.max(0, 1.3 - d / 24)));
+          const edge = Math.max(0, (k - 0.9) / 0.1), lip = Math.max(edge * 0.85, Math.max(0, (ang - Math.PI * 1.35) / (Math.PI * 0.5)) * 0.6 * Math.min(1, Math.max(0, 1.1 - d / 14)));   // white only at the falling edge, and thicker right by the curl
           face.wave[q] = j < FLAT ? -z : ang * R;
           face.wave[q + 1] = broken ? (j < FLAT ? foamK * Math.max(0, Math.min(1, 1.5 - z / (3 - d * 0.5))) : Math.min(1, 0.7 + foamK * 0.6)) : j < FLAT ? 0.35 * Math.max(0, 1 - d / 5) : Math.min(1, lip); }
         // the crest: half a turn round from the trough (straight over the barrel's axis); a broken column ends below it

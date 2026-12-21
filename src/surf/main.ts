@@ -12,7 +12,7 @@ import { newMotion, stepMotion, type MotionEvent } from '../skate/motion';
 import { createSound } from '../skate/sound';
 import type { SkateInput } from '../skate/sim';
 import { newSurfer, stepSurfer, startRun, place, loaded, chainMult, SP } from './sim';
-import { createWave, createBeach, loadPhotoWater } from './waveMesh';
+import { createWave, createBeach, loadPhotoWater, drawnWater } from './waveMesh';
 import { createProps } from './props';
 import { newChase, stepChase, type V3 } from './chaseCam';
 import { Room, riderOf, roomCode, validRoom } from './net';
@@ -51,8 +51,8 @@ Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 6, bottom: -6, near:
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
-// TRIAL (dev server only, #photo): photographs streamed from Pexels to judge the look
-const photoWater = import.meta.env.DEV && /photo/.test(location.hash) ? loadPhotoWater('https://images.pexels.com/photos/16962476/pexels-photo-16962476.jpeg?auto=compress&w=1024', 'https://images.pexels.com/photos/18051278/pexels-photo-18051278.jpeg?auto=compress&w=1024') : undefined;
+// the water's foam: drawn at start-up (live); #photo on the dev server streams the Pexels photographs instead, to compare; #plain = the old water
+const photoWater = /plain/.test(location.hash) ? undefined : !(import.meta.env.DEV && /photo/.test(location.hash)) ? drawnWater() : loadPhotoWater('https://images.pexels.com/photos/16962476/pexels-photo-16962476.jpeg?auto=compress&w=1024', 'https://images.pexels.com/photos/18051278/pexels-photo-18051278.jpeg?auto=compress&w=1024');
 const wave = createWave(scene, SUN, photoWater);
 const beach = createBeach(scene, SUN);
 const props = createProps(scene, SUN);
