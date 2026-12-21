@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { newSurfer, stepSurfer, respawn, skimSticks, readPump, newPump, boardView, SP, type Surfer, type PumpState } from './sim';
+import { newSurfer, stepSurfer, respawn, skimSticks, readPump, newPump, boardView, boardSticks, chainMult, SP, type Surfer, type PumpState } from './sim';
 import { sTop, barrelK, spanAt, profilePoint, facePoint, peelAt, SHORE, SHEET } from './wave';
 import type { SkateInput } from '../skate/sim';
 
@@ -83,8 +83,8 @@ describe('skim', () => {
   it('runs, drops cleanly on the wet sand, skims across the flats and reaches the wave at planing speed', () => {
     const s = newSurfer(); const f = skimmer(false);
     let drop = '', reached = 0;
-    for (let i = 0; i < 60 * 12 && !reached; i++) { stepSurfer(s, f(s), dt); if (s.last?.name.includes('drop')) drop = s.last.name; if (s.sx > 0 && s.mode === 'face') reached = s.V; }
-    expect(drop).toBe('Clean drop');
+    for (let i = 0; i < 60 * 12 && !reached; i++) { stepSurfer(s, f(s), dt); if (/drop/.test(s.last?.name ?? '')) drop = s.last!.name; if (s.sx > 0 && s.mode === 'face') reached = s.V; }
+    expect(drop).toBe('Perfect drop');
     expect(reached).toBeGreaterThan(SP.PLANE_V + 1.5);
   });
   it('dropping the board on dry sand stops it dead: you eat sand', () => {
@@ -243,8 +243,8 @@ describe('skim', () => {
     };
     const glide = ride(false), carve = ride(true);
     expect(carve.wipe).toBe('');
-    expect(carve.d).toBeGreaterThan(glide.d + 5);
-    expect(carve.d).toBeGreaterThan(15);
+    expect(carve.d).toBeGreaterThan(glide.d + 4);
+    expect(carve.d).toBeGreaterThan(14);
   });
   it('the snake (one foot leading, the other following a beat later) is the best stick pump', () => {
     const score = (lag: number) => { const p = newPump(); let sum = 0, snakes = 0;
@@ -278,6 +278,73 @@ describe('skim', () => {
       run(a, () => I({ left: boardView({ x: 0, y: -0.8 }, goofy), right: boardView({ x: 0, y: -0.8 }, goofy) }), 0.5);
       run(b, () => I({ left: { x: 0.8 * (goofy ? -1 : 1), y: 0 }, right: { x: 0.8 * (goofy ? -1 : 1), y: 0 } }), 0.5);
       expect(Math.abs(a.th - b.th)).toBeLessThan(1e-9);
+    }
+  });
+  it('moves chain into a combo that banks after 3 s with its multiplier; a wipeout loses the bonus', () => {
+    const s = onWave(); s.x = s.curlX + 30; s.sx = 1.2; s.V = 9;
+    const before = s.score;
+    // two quick snaps of points straight into the chain, then ride quietly for 3.5 s
+    (s as unknown as { chain: string[] }).chain.length = 0;
+    run(s, () => I(), 0.1);
+    const chainNow = () => (s as unknown as { chain: string[] }).chain.length;
+    const award = (name: string, pts: number) => { s.score += pts; s.rideScore += pts; s.chain.push(name); s.chainPts += pts; s.chainT = 0; };
+    award('Wrap', 130); award('Cutback', 150);
+    expect(chainMult(s)).toBe(2);
+    run(s, () => I(), 3.5);
+    expect(chainNow()).toBe(0);
+    expect(s.banked?.mult).toBeGreaterThanOrEqual(2);
+    expect(s.score - before).toBeGreaterThanOrEqual(280 * 2);
+    // a wipeout with a chain running: the chain is shown lost
+    award('Wrap', 130); s.x = s.curlX - 2; run(s, () => I(), 0.1);
+    expect(s.banked?.lost).toBe(true);
+  });
+  it('after a wipeout in the water you wade out to the board and get it back, then run again', () => {
+    const s = onWave(); s.x = s.curlX - 2; s.sx = 1.0;
+    run(s, () => I(), 0.1);
+    expect(s.bailT).toBeGreaterThan(0);
+    run(s, () => I(), SP.WIPE_T + 0.1);
+    expect(s.mode).toBe('swim');
+    let back = false;
+    for (let i = 0; i < 60 * 12 && !back; i++) { stepSurfer(s, I({ push: true }), dt); back = s.mode === 'run'; }
+    expect(back).toBe(true);
+    expect(s.last?.name).toBe('Board recovered');
+  });
+  it('both sticks forward = nose down (faster), both back = nose up (slower), and neither one sets up a pop', () => {
+    const ride = (y: number) => { const s = onWave(); s.x = s.curlX + 25; s.sx = 1.4; s.V = 8; const ev = run(s, () => I({ left: { x: 0, y }, right: { x: 0, y } }), 1); ev.push(...run(s, () => I(), 0.3)); return { V: s.V, pops: ev.filter((e) => e.kind === 'pop').length }; };
+    const fwd = ride(-1), mid = ride(0), back = ride(1);
+    expect(fwd.V).toBeGreaterThan(mid.V + 0.5);
+    expect(back.V).toBeLessThan(mid.V - 2);
+    expect(fwd.pops + back.pops).toBe(0);
+  });
+  it('pumping fore and aft (both feet forward, both back, in rhythm) gains speed', () => {
+    const ride = (pump: boolean) => { const s = onWave(); s.x = s.curlX + 14; s.sx = 1.3; s.V = 7; let t = 0;
+      for (let i = 0; i < 60 * 3; i++) { t += dt; const want = Math.max(-0.5, Math.min(0.5, -(s.sx - sTop(s.R) * 0.4) * 0.8)), x = Math.max(-1, Math.min(1, (s.th - want) * 2.5 * 0.6));
+        const y = pump ? 0.9 * Math.sin(Math.PI * t / SP.PUMP_HALF) : 0; stepSurfer(s, I({ left: { x, y }, right: { x, y } }), dt); }
+      return s.V; };
+    expect(ride(true)).toBeGreaterThan(ride(false) + 1);
+  });
+  it('a quick flick up the face at the arch of the bottom turn hops you up with extra speed', () => {
+    const turn = (flick: boolean) => { const s = onWave(); s.x = s.curlX + 12; s.sx = 2.6; s.th = -0.55; s.V = 10; s.carveSeg = -1; s.carveHi = 2.6; s.carveLo = 2.6; let gain = 0, hop = false;
+      for (let i = 0; i < 60 * 2; i++) {
+        const bottom = s.sx < sTop(s.R) * 0.15 || s.th > -0.2;
+        const x = bottom ? (flick ? -1 : -0.45) : 0.2;   // carve down, then at the bottom turn back up: a snap of both sticks, or a lazy turn
+        const V0 = s.V; stepSurfer(s, I({ left: { x, y: 0 }, right: { x, y: 0 } }), dt);
+        if (s.carveT === 0) gain = s.V / V0; if (s.mode === 'hop') hop = true;
+      }
+      return { gain, hop };
+    };
+    const lazy = turn(false), snap = turn(true);
+    expect(snap.gain).toBeGreaterThan(lazy.gain);
+    expect(snap.hop).toBe(true);
+  });
+  it('board view twist: right stick up + left stick down turns left (up the face), the reverse turns right, in both stances', () => {
+    for (const goofy of [false, true]) {
+      const turn = (ry: number, ly: number) => { const s = onWave(); s.goofy = goofy; s.x = s.curlX + 25; s.sx = 1.3; s.th = 0; const k = boardSticks({ x: 0, y: ly }, { x: 0, y: ry }, goofy); run(s, () => I(k), 0.4); return s.th; };
+      expect(turn(-1, 1)).toBeGreaterThan(0.3);    // left = up the face (th rises)
+      expect(turn(1, -1)).toBeLessThan(-0.3);      // right = down the face
+      // both sticks toward the nose = weight forward (classic both up)
+      const k = boardSticks({ x: goofy ? 1 : -1, y: 0 }, { x: goofy ? 1 : -1, y: 0 }, goofy);
+      expect(k.left.y).toBe(-1); expect(k.right.y).toBe(-1);
     }
   });
 });

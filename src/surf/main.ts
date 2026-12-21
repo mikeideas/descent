@@ -11,7 +11,7 @@ import { createSkateInput } from '../skate/input';
 import { newMotion, stepMotion, type MotionEvent } from '../skate/motion';
 import { createSound } from '../skate/sound';
 import type { SkateInput } from '../skate/sim';
-import { newSurfer, stepSurfer, startRun, place, boardView, SP } from './sim';
+import { newSurfer, stepSurfer, startRun, place, boardSticks, chainMult, SP } from './sim';
 import { createWave, createBeach } from './waveMesh';
 import { makeSkimboard, SKIM } from './skimboard';
 import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY, peelAt } from './wave';
@@ -63,11 +63,12 @@ onSettings(() => { s.goofy = settings.goofy; });
 
 // ---- HUD ----
 const css = (el: HTMLElement, st: string) => { el.style.cssText = st; return el; };
-const hud = css(document.createElement('div'), 'position:fixed;left:0;right:0;top:calc(20% + env(safe-area-inset-top));text-align:center;pointer-events:none;z-index:5;' +
-  'font:800 28px system-ui;color:#fff;letter-spacing:.02em;transition:opacity .25s;text-shadow:0 2px 6px rgba(0,40,60,0.5)');
+// the callout: big italic words for a moment (PERFECT DROP!, CRITICAL WRAP!, red when it goes wrong)
+const hud = css(document.createElement('div'), 'position:fixed;left:0;right:0;top:calc(17% + env(safe-area-inset-top));text-align:center;pointer-events:none;z-index:5;' +
+  'font:italic 900 30px system-ui;color:#fff;letter-spacing:.03em;transition:opacity .25s;text-shadow:0 2px 0 rgba(0,40,50,0.35),0 3px 10px rgba(0,30,50,0.45)');
 const sub = css(document.createElement('div'), 'font:700 15px system-ui;opacity:.85;margin-top:4px');
 const trickEl = document.createElement('div'); hud.append(trickEl, sub);
-const tubeEl = css(document.createElement('div'), 'position:fixed;left:0;right:0;top:calc(32% + env(safe-area-inset-top));text-align:center;pointer-events:none;z-index:5;' +
+const tubeEl = css(document.createElement('div'), 'position:fixed;left:0;right:0;top:calc(37% + env(safe-area-inset-top));text-align:center;pointer-events:none;z-index:5;' +
   'font:900 22px system-ui;color:#eafffb;letter-spacing:.14em;text-shadow:0 2px 8px rgba(0,40,60,0.6);opacity:0;transition:opacity .2s');
 const stat = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);top:calc(14px + env(safe-area-inset-top));pointer-events:none;z-index:5;' +
   'font:700 12px ui-monospace,Menlo,monospace;color:#fff;opacity:.9;text-shadow:0 1px 3px rgba(0,30,50,0.6);white-space:nowrap');
@@ -92,9 +93,20 @@ document.body.appendChild(rateEl);
 let pumpTips = Number(localStorage.getItem('descent.pumptips') ?? '0'), tipT = 99, wasOnFace = false;
 meter.append(stanceEl, waveBox, pumpBox, paceEl, slideEl);
 // a big speedometer over the meters
-const speedEl = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(172px + env(safe-area-inset-bottom));pointer-events:none;z-index:5;' +
-  'font:900 30px system-ui;color:#fff;letter-spacing:.02em;text-shadow:0 2px 6px rgba(0,30,50,0.6);transition:color .2s');
-document.body.append(hud, tubeEl, stat, hintEl, meter, speedEl);
+const speedEl = css(document.createElement('div'), `position:fixed;right:calc(18px + env(safe-area-inset-right));bottom:calc(${PHONE ? 186 : 16}px + env(safe-area-inset-bottom));pointer-events:none;z-index:5;` +
+  'font:italic 900 22px system-ui;color:#fff;letter-spacing:.02em;text-shadow:0 2px 6px rgba(0,30,50,0.6);transition:color .2s');
+// panels: the session score (top left), the wave you are on (top right); the move chain (under the callout); the controls for
+// what you are doing right now (bottom left on a computer, under the menu on a phone)
+const panelCss = 'position:fixed;pointer-events:none;z-index:5;background:rgba(20,45,55,0.38);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border-radius:10px;padding:6px 11px;color:#fff;';
+const scoreEl = css(document.createElement('div'), panelCss + `left:calc(12px + env(safe-area-inset-left));top:calc(${PHONE ? 74 : 12}px + env(safe-area-inset-top));font:800 11px system-ui;letter-spacing:.08em`);
+const waveEl = css(document.createElement('div'), panelCss + `right:calc(12px + env(safe-area-inset-right));top:calc(${PHONE ? 74 : 12}px + env(safe-area-inset-top));font:700 11px system-ui;text-align:right;max-width:46vw`);
+const chainEl = css(document.createElement('div'), 'position:fixed;left:6%;right:6%;top:calc(25% + env(safe-area-inset-top));text-align:center;pointer-events:none;z-index:5;transition:opacity .3s;' +
+  'font:italic 900 16px system-ui;color:#fff;letter-spacing:.04em;text-shadow:0 2px 6px rgba(0,30,50,0.6)');
+const ctxEl = css(document.createElement('div'), PHONE
+  ? 'position:fixed;left:50%;transform:translateX(-50%);top:calc(70px + env(safe-area-inset-top));max-width:60vw;text-align:center;pointer-events:none;z-index:5;font:700 12px system-ui;color:#fff;text-shadow:0 1px 4px rgba(0,30,50,0.8)'
+  : panelCss + 'left:calc(12px + env(safe-area-inset-left));bottom:calc(12px + env(safe-area-inset-bottom));font:600 12px system-ui;max-width:52vw');
+document.body.append(hud, tubeEl, stat, hintEl, meter, speedEl, scoreEl, waveEl, chainEl, ctxEl);
+if (!/debug/.test(location.hash)) stat.style.display = 'none';
 
 // ---- menu ----
 const menuBtn = css(document.createElement('div'), 'position:fixed;left:50%;transform:translateX(-50%);top:calc(34px + env(safe-area-inset-top));padding:6px 12px;' +
@@ -104,7 +116,7 @@ const panel = css(document.createElement('div'), 'position:fixed;inset:0;display
 const card = css(document.createElement('div'), 'width:min(480px,92vw);max-height:88vh;overflow:auto;padding:20px;border-radius:16px;background:#f2f5f4;color:#10222a;font:14px/1.5 system-ui');
 panel.appendChild(card); document.body.append(menuBtn, panel);
 let menuOpen = false;
-let sticks: 'board' | 'classic' = localStorage.getItem('descent.sticks') === 'classic' ? 'classic' : 'board';
+let sticks: 'board' | 'classic' = localStorage.getItem('descent.sticks') === 'classic' ? 'classic' : 'board';   // board view by default (Michael, 2026-12-21)
 const paintMenu = () => {
   const fr = settings.goofy ? 'right' : 'left', bk = settings.goofy ? 'left' : 'right';
   const b = (on: boolean) => `flex:1;padding:11px 0;border-radius:10px;font:800 13px system-ui;border:1.5px solid #10222a;background:${on ? '#10222a' : 'transparent'};color:${on ? '#f2f5f4' : '#10222a'}`;
@@ -115,12 +127,15 @@ const paintMenu = () => {
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STICKS</div>
   <div style="display:flex;gap:8px;margin-bottom:8px"><button id="sk-b" style="${b(sticks === 'board')}">Board view (looking down)</button><button id="sk-c" style="${b(sticks === 'classic')}">Classic (up = nose)</button></div>
   <div style="opacity:.75;margin-bottom:12px">${sticks === 'board'
-    ? `Board view: each stick is your foot as you see it looking down at the board. The nose is to the ${settings.goofy ? 'right' : 'left'}, your toes point up the screen. <b>Lean on your toes</b>: both sticks up. <b>Heels</b>: both down. <b>Spread your feet</b>: sticks apart toward the nose and tail. <b>Turn the board sideways</b>: sticks apart up and down. <b>Pump</b>: swing both sticks up and down, rail to rail (the snake: one leads, the other follows). <b>Pop</b>: back stick toward the tail, let go.`
+    ? `Board view: each stick is your foot as you see it looking down at the board. The nose is to the ${settings.goofy ? 'right' : 'left'}, your toes point up the screen. <b>Turn</b>: twist your feet: right stick up + left stick down turns left (up the face going backside), right down + left up turns right. <b>Weight</b>: both sticks toward the nose = nose down, faster; toward the tail = nose up, slower. <b>Spread your feet</b>: sticks apart left and right. <b>Hydroplane sideways</b>: both sticks up (or both down). <b>Pump</b>: twist left-right in rhythm, or both sticks toward the nose and back (hop, hop, hop). <b>Pop</b>: back stick toward the tail, let go. <b>Flip</b>: flick the front stick up or down on its own.`
     : `Classic: up on a stick = toward the nose, sideways = toes / heels (the skate game's layout).`}</div>
   <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. The moves below are written in Classic terms; in board view use the mapping above.</div>
   <div><b>Run</b>: hold RUN (pad A, Space) for a steady run; <b>tap RUN fast to sprint</b> (each tap is a harder stride: that is how you catch the wave). Or step each stick up in turn. Either stick sideways steers.</div>
   <div><b>Drop</b>: on the dark wet sand, DROP (pad B, X), or pop (${bk} stick down, let it snap back). Dry sand stops the board dead; too late and you are wading.</div>
   <div><b>Carve</b>: both sticks the same way sideways${input.touch ? '' : ' (or LT / RT, Q / E)'}.</div>
+  <div><b>Weight</b>: both sticks <b>forward</b> = nose down, you run a little faster; both <b>back</b> = nose up, you slow down. (A pop is the back stick down on its own.)</div>
+  <div><b>Pump with your feet</b>: both sticks forward then both back, in rhythm (hop, hop, hop), or side to side; one foot leading the other a touch (the snake) is the best.</div>
+  <div><b>Build speed on the face</b> (goofy backside: left is up the face): carve right down the face, and right at the arch of the bottom turn <b>flick both sticks left</b>, front foot a touch before the back. You hop back up the face with extra speed (FLICK HOP). Carve down again a little slower, and repeat.</div>
   <div><b>Wide stance</b>: sticks apart up and down (front foot up, back foot down). Steadier, and the board can go fully sideways.</div>
   <div><b>Hydroplane sideways</b>: push the sticks apart sideways (${fr} stick ${fr}, ${bk} stick ${bk}), or toward each other for the other way. On the wave face the board lets go and runs down it fast; on flat water it scrubs speed. Hold it fully round with a wide stance for a 180 slide. Swing it back straight for a kick.</div>
   <div><b>Ride the wave</b>: the wave carries you. Its push is strongest in the pocket, about 7 m ahead of where it breaks and high on the face; the WAVE bar shows how hard it is driving you (teal = the sweet spot). Skim up onto the face there and it picks you up and throws you along. Drift out onto the shoulder and it lets you go.</div>
@@ -150,7 +165,7 @@ const motion = newMotion();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
 type View = 'behind' | 'wide';
 let view: View = localStorage.getItem('descent.surfview') === 'wide' ? 'wide' : 'behind';
-let lastSlide = false, pumpKick = 0, pumpSpray = 0, carveFlash = 99;
+let lastSlide = false, pumpKick = 0, pumpSpray = 0, carveFlash = 99, flickFlash = 99;
 
 function step(dt: number) {
   const gp = navigator.getGamepads?.().find((g) => g), st = !!gp?.buttons[9]?.pressed; if (st && !padStart) setMenu(!menuOpen); padStart = st;
@@ -162,7 +177,7 @@ function step(dt: number) {
   const raw = override ?? input.read();
   // board view (the default): on the board the sticks are your feet as you see them looking down; on the beach they stay plain
   const onBoardNow = s.mode === 'face' || s.mode === 'hop' || s.mode === 'launch';
-  const inp = !override && sticks === 'board' && onBoardNow ? { ...raw, left: boardView(raw.left, s.goofy), right: boardView(raw.right, s.goofy) } : raw;
+  const inp = !override && sticks === 'board' && onBoardNow ? { ...raw, ...boardSticks(raw.left, raw.right, s.goofy) } : raw;
   const wasGround = s.grounded, wasBail = s.bailT > 0, wasMode = s.mode;
   const ev = stepSurfer(s, inp, dt);
   const mev: MotionEvent[] = [];
@@ -180,6 +195,8 @@ function step(dt: number) {
   stepMotion(motion, s, mev, dt);
   if (s.railGrab) motion.crouch += (0.27 - motion.crouch) * Math.min(1, 6 * dt);   // low over the board, hand on the rail
   // a carve pump at the bottom (or top) of a turn: a rush of water and a flash
+  if (s.flickHop) { s.flickHop = 0; mev.push({ kind: 'pop', power: 0.35 }); sound.pop(0.25); flickFlash = 0; }
+  flickFlash += dt;
   if (s.carveT === 0) { sound.whoosh(0.8); pumpKick = Math.max(pumpKick, 0.8); pumpSpray = 12; carveFlash = 0; }
   carveFlash += dt;
   const onBoard = s.mode === 'face' || s.mode === 'hop' || s.mode === 'launch';
@@ -233,6 +250,36 @@ function adaptResolution(fdt: number) {
   if (fdt > 1 / 50) { slowT += fdt; fastT = 0; } else if (fdt < 1 / 58) { fastT += fdt; slowT = Math.max(0, slowT - fdt * 0.5); }
   if (slowT > 1 && pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - 0.25); renderer.setPixelRatio(pixelRatio); slowT = 0; }
   else if (fastT > 4 && pixelRatio < cap) { pixelRatio = Math.min(cap, pixelRatio + 0.25); renderer.setPixelRatio(pixelRatio); fastT = 0; }
+}
+
+/** Big callout words for a scored move or a mishap: green for the good ones, red when it goes wrong, white for news. Chain
+ *  items that just count distance (Skim, Wave) get no callout. */
+function callout(name: string): { text: string; col: string } | null {
+  const G = '#a6f5c1', Rd = '#ff8f86', W = '#ffffff';
+  if (/^(Skim|Wave) /.test(name) || /view$/.test(name)) return null;
+  if (name === 'Perfect drop') return { text: 'PERFECT DROP!', col: G };
+  if (name === 'Late drop') return { text: 'LATE DROP', col: W };
+  if (/^Deep catch/.test(name)) return { text: 'DEEP CATCH!', col: G };
+  if (name === 'Caught the wave') return { text: "THE WAVE'S GOT YOU!", col: G };
+  if (name === 'Wrap') return { text: s.V > 10 ? 'CRITICAL WRAP!' : 'WRAP!', col: G };
+  if (/barrel/i.test(name) && !/Closed/.test(name)) return { text: /deep/i.test(name) ? 'MADE IT OUT OF THE DEEP!' : 'MADE IT OUT!', col: G };
+  if (name === 'Board recovered') return { text: 'BOARD RECOVERED', col: W };
+  if (/^Rode it in|^Ran into/.test(name)) return { text: name.toUpperCase(), col: W };
+  if (s.bailT > 0 || /^(Caught inside|Closed out|Hit the lip|Bogged|Sank|Washed|Wiped out|Ate sand)/.test(name)) return { text: name.split(':')[0].toUpperCase() + '!', col: Rd };
+  return { text: name.toUpperCase() + '!', col: G };
+}
+
+/** The controls for what you are doing right now (board view or classic wording). */
+function contextHint(): string {
+  const t = input.touch, bv = sticks === 'board';
+  const RUN = t ? 'RUN' : 'Space', DROP = t ? 'DROP' : 'X', PUMP = t ? 'PUMP' : 'Space', STALL = t ? 'STALL' : 'X', GRAB = t ? 'GRAB' : 'U / O';
+  if (s.mode === 'run') return `${RUN}: tap fast to sprint · either stick steers · ${DROP} (or pop) on the wet sand`;
+  if (s.mode === 'swim') return `Wading out to your board · hold ${RUN} to hurry`;
+  if (s.mode === 'out' || s.mode === 'drop' || s.bailT > 0) return '';
+  if (s.mode === 'hop' || s.mode === 'launch') return `Spin: ${bv ? 'twist the sticks' : 'both sticks sideways'} · flick the front stick: flip · ${GRAB}: grab`;
+  const lean = bv ? 'twist to turn: right stick up + left down = left, the reverse = right' : 'both sticks sideways: carve';
+  if (s.sx < 0) return `${lean} · aim for the face just ahead of the curl · ${PUMP} keeps your speed`;
+  return `Carve up and down the face to pump speed (${lean}) · ${PUMP}: hold, or tap with the glow · ${STALL} slows · ${GRAB}: rail grab · pop: back stick ${bv ? 'to the tail' : 'down'}, let go`;
 }
 
 function render() {
@@ -370,22 +417,38 @@ function render() {
   const fov = 72 + Math.min(16, Math.max(0, s.V - 7) * 1.6) + pumpKick * 3 + s.push * 0.5;   // the view stretches wider the faster you go if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 3 * fdt); camera.updateProjectionMatrix(); }
   // ---- HUD ----
   const last = s.last;
-  if (last && last.t < 2.4) { trickEl.textContent = last.name; sub.textContent = last.points ? `+${last.points}` : s.bailT > 0 ? 'Back up the beach in a moment' : ''; hud.style.opacity = last.t < 2 ? '1' : '0'; }
+  const call = last ? callout(last.name) : null;
+  if (last && call && last.t < 2.2) { trickEl.textContent = call.text; trickEl.style.color = call.col; sub.textContent = ''; hud.style.opacity = last.t < 1.8 ? '1' : '0'; }
   else hud.style.opacity = '0';
+  // the chain building, or the one just banked (or lost)
+  const fmt = (n: number) => n.toLocaleString('en-US');
+  if (s.chain.length) {
+    chainEl.innerHTML = `${s.chain.map((c) => c.toUpperCase()).join(' + ')}<div style="color:#ffd65c;margin-top:2px">${fmt(s.chainPts)} × ${chainMult(s)}</div>`;
+    chainEl.style.opacity = '1'; chainEl.style.color = '#fff';
+  } else if (s.banked && s.banked.t < 2.6) {
+    const b = s.banked;
+    chainEl.innerHTML = `${b.name.toUpperCase()}<div style="color:${b.lost ? '#ff8f86' : '#ffd65c'};margin-top:2px">${b.lost ? 'BAIL' : `${fmt(b.pts)} × ${b.mult} = ${fmt(b.pts * b.mult)}`}</div>`;
+    chainEl.style.opacity = b.t < 2.2 ? '1' : '0'; chainEl.style.color = b.lost ? '#ff8f86' : '#fff';
+  } else chainEl.style.opacity = '0';
+  scoreEl.innerHTML = `<div style="opacity:.7">SESSION</div><div style="font:900 20px system-ui;letter-spacing:.02em">${fmt(s.score)}</div><div style="opacity:.75">BEST RIDE <span style="color:#ffd65c">${fmt(s.bestRide)}</span></div>`;
+  const dist = Math.abs(s.d), breakTxt = s.d >= 0 ? `breaking ${Math.round(dist)} m behind you` : `breaking ${Math.round(dist)} m ahead`;
+  waveEl.innerHTML = `<div style="opacity:.7;font-weight:800;letter-spacing:.08em">WAVE</div>Right-hander peeling forever · lip ${(radiusAt(s.x) * 2).toFixed(1)} m${onFoot ? '' : ` · ${breakTxt}`}`;
+  ctxEl.textContent = contextHint();
+  ctxEl.style.display = ctxEl.textContent ? '' : 'none';
   tubeEl.style.opacity = s.inTube && s.tubeT > 0.3 ? '1' : '0';
   tubeEl.textContent = `IN THE BARREL ${s.tubeT.toFixed(1)}`;
   const wetNow = s.mode === 'run' && s.surface === 'sheet';
-  hintEl.textContent = s.mode === 'run' ? (wetNow ? 'WET SAND: DROP NOW' : s.hint) : tipT < 5 && !onFoot ? (input.touch ? 'HOLD PUMP for speed. Tap it with the glow for more.' : 'HOLD SPACE (pad A) to pump. Tap it on the beat for more.') : '';
+  hintEl.textContent = s.mode === 'run' && wetNow ? 'WET SAND: DROP NOW' : tipT < 5 && !onFoot ? (input.touch ? 'HOLD PUMP for speed. Tap it with the glow for more.' : 'HOLD SPACE (pad A) to pump. Tap it on the beat for more.') : '';
   hintEl.style.opacity = hintEl.textContent ? '1' : '0';
   hintEl.style.color = wetNow ? '#7ff0e0' : '#fff';
   meter.style.opacity = onFoot ? '0' : '1';
-  speedEl.innerHTML = `${Math.round(s.V * 3.6)}<span style="font:800 13px system-ui;opacity:.8"> km/h</span>`;
+  speedEl.innerHTML = `${Math.round(s.V * 3.6)}<span style="font:italic 800 12px system-ui;opacity:.85"> km/h</span>`;
   speedEl.style.color = s.V > peelAt(s.curlX) ? '#7ff0e0' : '#fff';
   // the PUMP beat: the button swells and glows on each beat while you are on the wave
   const beatPh = (s.beatT % SP.PUMP_HALF) / SP.PUMP_HALF, beatK = s.sx > 0 && !onFoot ? Math.max(0, 1 - Math.min(beatPh, 1 - beatPh) * 6) : 0;
   input.pulse(beatK);
-  const snakeNow = s.pump.snake && s.pump.glow > 0.7, carveNow = carveFlash < 0.45;
-  rateEl.textContent = carveNow ? 'CARVE PUMP' : snakeNow ? 'SNAKE PUMP' : s.tapRate === 'Hold' ? 'AUTO PUMP' : s.tapRate.toUpperCase();
+  const snakeNow = s.pump.snake && s.pump.glow > 0.7, carveNow = carveFlash < 0.45 || flickFlash < 0.5;
+  rateEl.textContent = flickFlash < 0.5 ? 'FLICK HOP' : carveNow ? 'CARVE PUMP' : snakeNow ? 'SNAKE PUMP' : s.tapRate === 'Hold' ? 'AUTO PUMP' : s.tapRate.toUpperCase();
   rateEl.style.opacity = (s.tapRateT < 0.45 || snakeNow || carveNow) && !onFoot ? '1' : '0';
   rateEl.style.color = carveNow || snakeNow ? '#7ff0e0' : s.tapRate === 'Perfect' ? '#7ff0e0' : s.tapRate === 'Good' || s.tapRate === 'Hold' ? '#ffffff' : '#ffb08a';
   // the first few rides: say how to pump as you reach the wave
