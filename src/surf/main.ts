@@ -104,7 +104,7 @@ const paintMenu = () => {
   <div><b>Hydroplane sideways</b>: push the sticks apart sideways (${fr} stick ${fr}, ${bk} stick ${bk}), or toward each other for the other way. On the wave face the board lets go and runs down it fast; on flat water it scrubs speed. Hold it fully round with a wide stance for a 180 slide. Swing it back straight for a kick.</div>
   <div><b>Pump</b>: swing <i>both</i> sticks left and right together, about one swing a second, in time. The PUMP bar lights on each swing; one stick alone barely counts. You need it to keep up with the barrel.</div>
   <div><b>Stall</b>: STALL drags your back hand: slow down and sit deeper.</div>
-  <div style="margin-bottom:14px"><b>Air</b>: pop off the lip on the open face, flick the front stick for a flip, GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
+  <div style="margin-bottom:14px"><b>Air</b>: pop = push the ${bk} stick <i>straight</i> down and let go (carving never pops). In the air, flick the ${fr} stick on its own for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the beach</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };

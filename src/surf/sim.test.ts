@@ -164,4 +164,22 @@ describe('skim', () => {
     expect(tapped.top).toBeGreaterThan(SP.RUN_MAX - 0.3);
     expect(tapped.t).toBeLessThan(held.t - 0.5);
   });
+  it('a carve with a thumb that arcs down, or lifts off mid-carve, never pops; a straight-down setup released still pops and a lone flick flips', () => {
+    const carve = onWave(); carve.x = carve.curlX + 14; carve.sx = 1.2;
+    const seq: SkateInput[] = [];
+    for (let i = 0; i < 20; i++) seq.push(I({ left: { x: 0.75, y: 0.6 }, right: { x: 0.75, y: 0.6 } }));   // carving, thumbs arcing down hard
+    seq.push(I());                                                                                       // both thumbs lift off at once
+    for (let i = 0; i < 20; i++) seq.push(I({ left: { x: -0.7, y: -0.65 }, right: { x: -0.7, y: 0.7 } }));
+    seq.push(I());
+    let i = 0; const ev = run(carve, () => seq[i++] ?? I(), 1.5);
+    expect(ev.some((e) => e.kind === 'pop')).toBe(false);
+    const trick = onWave(); trick.x = trick.curlX + 30; trick.sx = 1.0;
+    const t2: SkateInput[] = [];
+    for (let k = 0; k < 12; k++) t2.push(I({ right: { x: 0.1, y: 1 } }));          // back stick straight down
+    t2.push(I());                                                                   // let go: pop
+    for (let k = 0; k < 3; k++) t2.push(I({ left: { x: -0.4 * (k + 1), y: -0.2 } }));   // flick the front stick alone
+    let j = 0; const e2 = run(trick, () => t2[j++] ?? I(), 2);
+    expect(e2.some((e) => e.kind === 'pop')).toBe(true);
+    expect(e2.some((e) => e.kind === 'land' && /flip/i.test(e.name))).toBe(true);
+  });
 });

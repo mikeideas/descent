@@ -96,6 +96,7 @@ export interface Surfer extends Skater {
   bS: number; bX: number; bV: number; bY: number; bZ: number;   // the dropped board, while it is not under the feet
   dropT: number; dropSurf: 'face' | 'water' | 'sheet' | 'sand';   // where the board landed when you threw it
   prevBrake: boolean; prevPush: boolean;
+  gateN: boolean; gateT: boolean;   // a stick's up/down is live for the trick reader (see gateSticks)
   outT: number;      // seconds since the ride ended
   rideScore: number; bestRide: number;
   hint: string;
@@ -107,7 +108,7 @@ export function newSurfer(goofy = false): Surfer {
   Object.assign(s, { sx: 0, th: 0, V: 0, curlX: 0, mode: 'run', h: 0, vh: 0, ya: 0, vya: 0, R: 2.2, d: 0, inTube: false, tubeT: 0, deepT: 0, bestTube: 0, tubes: 0,
     stall: false, snapArm: 0, cutArm: false, wipe: '', px: 0, py: 0, pz: 0,
     spread: 0, slideA: 0, slideHold: 0, slide180: 0, slideMax: 0, slideT: 0, pump: newPump(), pumpQ: 0,
-    runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
+    runPhase: 0, stepSide: 0, bS: 0, bX: 0, bV: 0, bY: 0, bZ: 0, dropT: 0, dropSurf: 'sand', prevBrake: false, prevPush: false, gateN: false, gateT: false, outT: 0, rideScore: 0, bestRide: 0, hint: '', surface: 'sand' });
   startRun(s, 0);
   return s;
 }
@@ -173,6 +174,25 @@ export function skimSticks(nose: Stick, tail: Stick) {
   return { spread: opY, slide: opX * Math.sign(tail.x), nose: strip(nose), tail: strip(tail) };
 }
 
+/** What the skate trick reader is allowed to see, so carving and pumping never set off a trick by accident:
+ *  - both sticks the same way sideways is a carve (or a spin in the air): it goes to the reader as a turn, and their sideways
+ *    travel is hidden, so a fast carve or pump swing is never read as a flick;
+ *  - a stick's up/down only counts once it is pushed deliberately: nearly straight down or up (past 0.8, within about 25
+ *    degrees of vertical). It then stays live until it comes back near centre, so letting go of a real setup still pops,
+ *    but a thumb that arcs down as it carves, or lifts off mid-carve, does not. */
+export function gateSticks(s: { gateN: boolean; gateT: boolean }, nose: Stick, tail: Stick, turn: number) {
+  const deliberate = (v: Stick) => Math.abs(v.y) > 0.8 && Math.abs(v.x) < 0.45 * Math.abs(v.y);
+  s.gateN = s.gateN ? Math.abs(nose.y) > 0.25 : deliberate(nose);
+  s.gateT = s.gateT ? Math.abs(tail.y) > 0.25 : deliberate(tail);
+  const same = Math.sign(nose.x) === Math.sign(tail.x) && Math.min(Math.abs(nose.x), Math.abs(tail.x)) > 0.25;
+  const stickTurn = same ? Math.sign(nose.x) * Math.min(1, Math.min(Math.abs(nose.x), Math.abs(tail.x)) * 1.15) : 0;
+  return {
+    nose: { x: same ? 0 : nose.x, y: s.gateN ? nose.y : 0 },
+    tail: { x: same ? 0 : tail.x, y: s.gateT ? tail.y : 0 },
+    turn: Math.abs(turn) > 0.1 ? turn : stickTurn,
+  };
+}
+
 /** The pump reader: both sticks swung from side to side together. Each swing that reaches the far side and turns back scores a
  *  quality from how far it went, how close its timing is to PUMP_HALF, and whether both feet swung (one stick alone barely
  *  counts). Returns the quality of a swing that just finished, else 0. */
@@ -205,7 +225,8 @@ export function readPump(p: PumpState, nose: Stick, tail: Stick, dt: number): nu
 export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[] {
   const raw = stanceSticks(inp.left, inp.right, inp.turn, s.goofy);
   const sk = skimSticks(raw.nose, raw.tail);
-  const tin = { nose: sk.nose, tail: sk.tail, turn: raw.turn, grabL: s.goofy ? inp.grabR : inp.grabL, grabR: s.goofy ? inp.grabL : inp.grabR };
+  const g = gateSticks(s, sk.nose, sk.tail, raw.turn ?? 0);
+  const tin = { nose: g.nose, tail: g.tail, turn: g.turn, grabL: s.goofy ? inp.grabR : inp.grabL, grabR: s.goofy ? inp.grabL : inp.grabR };
   const sg = s.goofy ? -1 : 1;
   const brakeEdge = inp.brake && !s.prevBrake; s.prevBrake = inp.brake;
   const pushEdge = inp.push && !s.prevPush; s.prevPush = inp.push;
