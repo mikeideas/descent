@@ -14,6 +14,7 @@ import type { SkateInput } from '../skate/sim';
 import { newSurfer, stepSurfer, startRun, place, loaded, chainMult, SP } from './sim';
 import { createWave, createBeach } from './waveMesh';
 import { createProps } from './props';
+import { newChase, stepChase, type V3 } from './chaseCam';
 import { makeSkimboard, SKIM } from './skimboard';
 import { facePoint, sTop, barrelK, radiusAt, spanAt, shoreY, peelAt } from './wave';
 
@@ -130,6 +131,11 @@ const panel = css(document.createElement('div'), 'position:fixed;inset:0;display
 const card = css(document.createElement('div'), 'width:min(480px,92vw);max-height:88vh;overflow:auto;padding:20px;border-radius:16px;background:#f2f5f4;color:#10222a;font:14px/1.5 system-ui');
 panel.appendChild(card); document.body.append(menuBtn, panel);
 let menuOpen = false;
+// every view is behind the rider; first person is only a choice in the menu, never on a button you can brush by accident
+type View = 'behind' | 'close' | 'pov';
+const savedView = localStorage.getItem('descent.cam');
+let view: View = savedView === 'close' || savedView === 'pov' ? savedView : 'behind';
+const setView = (v: View) => { view = v; try { localStorage.setItem('descent.cam', v); } catch { /* */ } };
 const paintMenu = () => {
   const fr = settings.goofy ? 'right' : 'left', bk = settings.goofy ? 'left' : 'right';
   const b = (on: boolean) => `flex:1;padding:11px 0;border-radius:10px;font:800 13px system-ui;border:1.5px solid #10222a;background:${on ? '#10222a' : 'transparent'};color:${on ? '#f2f5f4' : '#10222a'}`;
@@ -137,6 +143,8 @@ const paintMenu = () => {
   <div style="opacity:.7;margin-bottom:12px">Run down the beach, drop the board on the wet sand, skim out and get barrelled by a shorebreak that never ends.</div>
   <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">STANCE</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="st-r" style="${b(!settings.goofy)}">Regular (left foot forward)</button><button id="st-g" style="${b(settings.goofy)}">Goofy (right foot forward)</button></div>
+  <div style="font:800 11px system-ui;letter-spacing:.12em;opacity:.6;margin-bottom:6px">CAMERA</div>
+  <div style="display:flex;gap:8px;margin-bottom:14px"><button id="cv-b" style="${b(view === 'behind')}">Behind</button><button id="cv-c" style="${b(view === 'close')}">Close behind</button><button id="cv-p" style="${b(view === 'pov')}">First person</button></div>
   <div><b>Each stick is a foot.</b> ${fr[0].toUpperCase() + fr.slice(1)} stick = front foot, ${bk} stick = back foot. Up = toward the nose, down = toward the tail. The feet on the sticks point the way yours do: toes to the ${settings.goofy ? 'left' : 'right'}.</div>
   <div><b>Turn</b>: both sticks left = turn left, both sticks right = turn right${input.touch ? '' : ' (or LT / RT, Q / E)'}. A turn is never a trick.</div>
   <div><b>Tricks</b>: load both feet, then flick. <b>Load</b>: both sticks down (weight on the tail) or both forward (nose), hold a beat until it says LOADED. <b>Flick</b>: both straight across = pop; ${fr} stick out to the side = flip; ${bk} stick out to the side = shove-it; both, opposite ways = flip and shove-it together. Loaded forward the feet swap jobs. It works in the air off the lip too. One stick alone, or lifting your thumbs, does nothing.</div>
@@ -156,6 +164,7 @@ const paintMenu = () => {
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the beach</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#st-g')!.onclick = () => { saveSettings({ goofy: true }); paintMenu(); };
+  for (const [id, v] of [['#cv-b', 'behind'], ['#cv-c', 'close'], ['#cv-p', 'pov']] as const) card.querySelector<HTMLButtonElement>(id)!.onclick = () => { setView(v); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#close')!.onclick = () => setMenu(false);
 };
 const setMenu = (o: boolean) => { menuOpen = o; panel.style.display = o ? 'flex' : 'none'; if (o) paintMenu(); };
@@ -170,16 +179,14 @@ let override: SkateInput | null = null, paused = false, camOverride: { pos: THRE
 
 const motion = newMotion();
 const pose: Pose = { goofy: false, front: new THREE.Vector3(), back: new THREE.Vector3(), frontFree: false, backFree: false, lean: 0, m: motion, push: 0, pushPhase: 0 };
-type View = 'behind' | 'wide' | 'pov';
-const savedView = localStorage.getItem('descent.surfview');
-let view: View = savedView === 'wide' || savedView === 'pov' ? savedView : 'behind';
+const chase = newChase();
 const headP = new THREE.Vector3();
 let lastSlide = false, pumpKick = 0, pumpSpray = 0, carveFlash = 99, flickFlash = 99;
 
 function step(dt: number) {
   const gp = navigator.getGamepads?.().find((g) => g), st = !!gp?.buttons[9]?.pressed; if (st && !padStart) setMenu(!menuOpen); padStart = st;
   const e = input.takeEdges();
-  if (e.view) { view = view === 'behind' ? 'pov' : view === 'pov' ? 'wide' : 'behind'; try { localStorage.setItem('descent.surfview', view); } catch { /* */ } s.last = { name: view === 'wide' ? 'Wide view' : view === 'pov' ? 'First-person view' : 'Behind view', points: 0, t: 0.4 }; }
+  if (e.view) { setView(view === 'behind' ? 'close' : 'behind'); s.last = { name: view === 'close' ? 'Close view' : 'Behind view', points: 0, t: 0.4 }; }
   if (e.swap) saveSettings({ goofy: !settings.goofy });
   if (e.respawn) startRun(s, s.curlX);
   if (menuOpen || paused) return;
@@ -418,41 +425,28 @@ function render() {
   wakeGeo.attributes.position.needsUpdate = true; wakeGeo.attributes.color.needsUpdate = true;
   if (s.mode === 'drop' && s.dropT < 0.05) for (let k = 0; k < 14; k++) wave.emit(s.bX, s.bY + 0.02, s.bZ, (Math.random() - 0.5) * 2, 0.5 + Math.random() * 1.5, (Math.random() - 0.5) * 2, 0.4);
   // ---- camera ----
-  let want: THREE.Vector3, look: THREE.Vector3;
-  const P = new THREE.Vector3(s.x, s.y, s.z);
-  const travel = new THREE.Vector3(Math.cos(s.th), 0, -Math.sin(s.th));
-  if (onFoot || (s.sx < 0 && s.mode !== 'launch')) {
-    // chasing from behind and above, looking at the wave you are running at; it turns to the down-the-line view at the face
-    const lineK = onFoot ? 0 : Math.max(0, Math.min(1, (s.sx + 5) / 5));
-    want = P.clone().addScaledVector(travel, -4.4).add(new THREE.Vector3(0, onFoot ? 2.3 : 1.7, 0));
-    look = P.clone().addScaledVector(travel, 6).add(new THREE.Vector3(0, 0.9, 0));
-    if (lineK > 0) {
-      want.lerp(new THREE.Vector3(s.x - 3.6, s.y + 0.9, s.z + 1.3), lineK);
-      look.lerp(new THREE.Vector3(s.x + 4, s.y + 0.55, s.z - 0.2), lineK);
-    }
-  } else if (view === 'pov' && s.bailT <= 0) {
-    // first person: just ahead of your face, looking down the line over the nose of the board (the reference clip's camera)
+  if (view === 'pov' && !onFoot && s.mode !== 'swim' && s.sx >= 0 && s.bailT <= 0) {
+    // first person: just ahead of your face, looking down the line over the nose of the board
     rider.headWorld(headP);
     const tdir = new THREE.Vector3(Math.cos(s.th), Math.sin(s.th) * f.ty, Math.sin(s.th) * f.tz).normalize();
-    want = headP.clone().addScaledVector(tdir, 0.32).addScaledVector(up, 0.06);
-    look = headP.clone().addScaledVector(tdir, 7).addScaledVector(up, -1.1);
-  } else if (view === 'behind' || view === 'pov') {
-    const dir = Math.cos(s.th) >= -0.2 || s.mode === 'launch' ? 1 : -1;
-    want = new THREE.Vector3(s.x - dir * (3.6 + s.push * 0.12), s.y + 0.9, s.z + 1.3);   // the camera trails a little further when the wave drives you
-    look = new THREE.Vector3(s.x + dir * 4, s.y + 0.55, s.z - 0.2);
+    const want = headP.clone().addScaledVector(tdir, 0.32).addScaledVector(up, 0.06), look = headP.clone().addScaledVector(tdir, 7).addScaledVector(up, -1.1);
+    keepDry(want);
+    const k = chase.on ? 1 : 1 - Math.exp(-25 * fdt);
+    camPos.lerp(want, k); keepDry(camPos); camLook.lerp(look, k); chase.on = false;
+    chase.fov += (74 + Math.min(14, Math.max(0, s.V - 7) * 1.6) - chase.fov) * Math.min(1, 3 * fdt);
   } else {
-    want = new THREE.Vector3(s.x + 8.5, R * 0.7, R * 0.6);
-    look = new THREE.Vector3(s.x, s.y + 0.7, s.z);
+    // always behind you, the whole board always in the picture (./chaseCam.ts)
+    const bd = boardMesh.visible ? boardMesh : looseBoard, hl = SKIM.L / 2, hw = SKIM.W / 2;
+    bd.updateWorldMatrix(true, false);
+    const corners: V3[] = [[0, -hl], [0, hl], [hw, -0.2], [-hw, -0.2], [hw * 0.85, 0.45], [-hw * 0.85, 0.45]].map(([x, z]) => bd.localToWorld(new THREE.Vector3(x, 0, z)));
+    const head = new THREE.Vector3(s.x, s.y, s.z).addScaledVector(up, s.mode === 'swim' ? 1.75 : onFoot ? 1.8 : 1.55);
+    stepChase(chase, { x: s.x, y: s.y, z: s.z, sx: s.sx, th: s.th, curlX: s.curlX, V: s.V, foot: onFoot, launch: s.mode === 'launch', close: view === 'close' }, corners, head, camera.aspect, fdt, pumpKick);
+    camPos.copy(chase.pos as THREE.Vector3); camLook.copy(chase.look as THREE.Vector3);
   }
-  keepDry(want);
-  if (s.mode === 'run' && s.V < 0.05) { camPos.copy(want); camLook.copy(look); }   // standing at the top: the camera is already behind you
-  camPos.lerp(want, 1 - Math.exp(-(view === 'pov' && !onFoot ? 25 : 6) * fdt));   // first person rides tight to your head
-  keepDry(camPos);   // the eased position too, so the camera never cuts through the lip on its way round
-  camLook.lerp(look, 1 - Math.exp(-9 * fdt));
   camera.position.copy(camPos); camera.lookAt(camLook);
   if (camOverride) { camera.position.copy(camOverride.pos); camera.lookAt(camOverride.look); }   // test hook: a fixed camera
   pumpKick = Math.max(0, pumpKick - fdt * 2.5);
-  const fov = 72 + Math.min(16, Math.max(0, s.V - 7) * 1.6) + pumpKick * 3 + s.push * 0.5;   // the view stretches wider the faster you go if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 3 * fdt); camera.updateProjectionMatrix(); }
+  if (Math.abs(camera.fov - chase.fov) > 0.01) { camera.fov = chase.fov; camera.updateProjectionMatrix(); }
   // ---- HUD ----
   const last = s.last;
   const call = last ? callout(last.name) : null;

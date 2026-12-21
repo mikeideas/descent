@@ -347,11 +347,15 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   if (s.bailT > 0) {
     s.load = newLoad();
     s.bailT -= dt;
-    if (s.sx > -SHORE) s.x += peelAt(s.curlX) * 0.7 * dt;   // tumbling in the foam, carried along
+    if (s.sx > -SHORE) {   // tumbling in the foam, carried along and washed down off the face onto the flats
+      s.x += peelAt(s.curlX) * 0.7 * dt; if (s.sx > -1.5) s.sx += (-1.6 - s.sx) * Math.min(1, 5 * dt);
+      s.h = s.vh = s.ya = 0; if (s.mode === 'launch' || s.mode === 'hop') s.mode = 'face';
+      place(s);
+    }
     if (s.bailT <= 0) {
       if (s.sx > -SHORE - 0.5) {   // in the water: wade out of the foam to fetch the board, washed in a few metres toward the beach
-        s.mode = 'swim'; s.sx = Math.min(-1.5, s.sx); s.th = -Math.PI / 2; s.V = 0; s.outT = 0;
-        s.bX = s.x + 3; s.bS = s.sx - 3; s.bV = 0;
+        s.mode = 'swim'; s.sx = Math.min(-1.5, s.sx); const way = Math.cos(s.th) >= 0 ? 1 : -1; s.th = way > 0 ? 0 : Math.PI; s.V = 0; s.outT = 0;
+        s.bX = s.x + 3 * way; s.bS = s.sx - 0.3; s.bV = 0;   // the board pops up ahead, along the way you were going: the camera stays behind you
         place(s);
       } else startRun(s, s.curlX);
     } else s.vx = s.vy = s.vz = 0;
@@ -360,7 +364,7 @@ export function stepSurfer(s: Surfer, inp: SkateInput, dt: number): TrickEvent[]
   }
   if (s.mode === 'swim') {   // wading to the board (on its own; hold RUN to hurry); it drifts in toward the beach
     s.outT += dt;
-    if (-s.bS < SHORE - 0.5) s.bS -= 0.6 * dt;
+    if (-s.bS < SHORE - 0.5) s.bS -= 0.2 * dt;
     const dx = s.bX - s.x, ds = s.bS - s.sx, dist = Math.hypot(dx, ds), sp = inp.push ? 2.3 : 1.2;
     if (dist < 0.7 || s.outT > 1.4) { s.last = { name: 'Board recovered', points: 0, t: 0 }; startRun(s, s.curlX); s.last = { name: 'Board recovered', points: 0, t: 0 }; return []; }
     s.x += dx / dist * sp * dt; s.sx += ds / dist * sp * dt; s.th = Math.atan2(ds, dx); s.V = sp;
@@ -686,7 +690,7 @@ function launch(s: Surfer, vy: number) {
 /** World position and velocity from the line coordinates (camera, rider, body motion); also the dropped board's spot. */
 export function place(s: Surfer) {
   const top = sTop(s.R), f = facePoint(Math.min(s.sx, top), s.R);
-  if (s.mode === 'launch') { s.y = s.R + s.ya; s.z = -s.R + 0.15; }
+  if (s.mode === 'launch') { s.y = s.R + s.ya; s.z = -s.R + 0.15 + s.R * (1 - Math.exp(-s.ya / 0.5)); }   // the crest hangs over the wall: an air arcs out past it and drops back in
   else { s.y = f.y + f.ny * s.h; s.z = f.z + f.nz * s.h; }
   if (s.mode === 'swim') s.y -= Math.min(0.55, Math.max(0, SHORE - (-s.sx)) * 0.07);   // waist-deep further out, ankle-deep at the edge
   if (s.mode === 'drop' || s.mode === 'swim') { const b = facePoint(s.bS, s.R); s.bY = b.y; s.bZ = b.z; }

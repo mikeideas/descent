@@ -134,3 +134,12 @@ Michael (2026-12-21), with a second reference clip (a multiplayer skim game) and
 - Unlike Skater XL, letting go of a loaded stick does not pop: on glass a thumb lifts all the time.
 - 60 ms wait after the first foot flicks, to see what the other one does. Also works in the air, for a flip after the lip.
 - Tests: src/surf/flick.test.ts (sloppy thumbs, 60 and 30 updates a second) and "tricks: load both feet, then flick".
+
+## v0.36: the camera stays behind (Michael, 2026-12-21)
+- src/surf/chaseCam.ts: always behind the direction of travel; follows the wave's surface; with no room it moves in close and low.
+  The aim tips down and the view widens until every corner of the board is in frame and above the thumb controls.
+- VIEW switches far / close, both behind. First person moved to MENU > Camera; the wide view (in front of the rider) is gone.
+- After a wipeout the board surfaces ahead along your way, so wading to it never turns you toward the camera.
+- The speed-widened view had been switched off by a comment that swallowed the code; it works again (70 to 78 degrees).
+- src/surf/chaseCam.test.ts checks all of it on every frame of 24 random rides, portrait and landscape.
+- Airs arc out past the overhanging crest and drop back in (they used to rise inside it, which filled the view with water).

@@ -105,9 +105,10 @@ export function createSkateInput(labels: { push?: string; brake?: string; should
     // push and brake sit in the middle, low, between the thumbs: slide a thumb over without lifting the other off its stick
     pushBtn = btn(labels.push ?? 'PUSH', 'left:calc(50% - 96px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { pushHeld = true; }, () => { pushHeld = false; });
     brakeBtn = btn(labels.brake ?? 'BRAKE', 'left:calc(50% + 4px);bottom:calc(18px + env(safe-area-inset-bottom))', 92, 56, () => { brakeHeld = true; }, () => { brakeHeld = false; });
-    btn('VIEW', 'left:calc(50% - 128px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.view = true; }, () => {});
+    const small = (b: HTMLElement) => { b.style.fontSize = '10px'; b.style.letterSpacing = '.04em'; };
+    small(btn('VIEW', 'left:max(calc(50% - 128px), calc(102px + env(safe-area-inset-left)));top:calc(34px + env(safe-area-inset-top))', 50, 34, () => { edges.view = true; }, () => {}));
     if (labels.shoulder !== false) btn('◀▶', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.shoulder = 2; }, () => {});
-    if (labels.reset) btn('RESET', 'left:calc(50% + 58px);top:calc(34px + env(safe-area-inset-top))', 70, 34, () => { edges.respawn = true; }, () => {});
+    if (labels.reset) small(btn('RESET', 'right:max(calc(50% - 128px), calc(102px + env(safe-area-inset-right)));top:calc(34px + env(safe-area-inset-top))', 50, 34, () => { edges.respawn = true; }, () => {}));
   }
 
   // keys ramp to full over ~3 steps so a key press reads as a flick with a real speed
