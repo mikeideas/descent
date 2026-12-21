@@ -45,7 +45,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, o
   const headVerts: { m: THREE.SkinnedMesh; scalp: number[]; face: number[] }[] = [];
   /** Build the hair from the posed head mesh itself (skinned vertex positions), so it sits on the head whatever the rig's
    *  bone conventions: centre = middle of the scalp less a radius, forward = from the scalp toward the face. */
-  function initHair() {
+  function initHair(faceW?: THREE.Vector3) {
     if (!head || !headVerts.length) return;
     const hb = head as THREE.Object3D; root.updateMatrixWorld(true);
     const w = new THREE.Vector3(), sc = new THREE.Vector3(), fc = new THREE.Vector3(); let ns = 0, nf = 0, top = -1e9;
@@ -58,7 +58,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, o
     const upW = new THREE.Vector3(0, 1, 0).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()));
     for (const hv of headVerts) for (const i of hv.scalp) { hv.m.getVertexPosition(i, w).applyMatrix4(hv.m.matrixWorld); top = Math.max(top, w.dot(upW)); }
     const R = 0.104, cW = sc.clone().addScaledVector(upW, top - sc.dot(upW) - R * 1.02);
-    const fwdW = fc.clone().sub(sc); fwdW.addScaledVector(upW, -fwdW.dot(upW)); if (fwdW.lengthSq() < 1e-8) fwdW.set(0, 0, -1); fwdW.normalize();
+    const fwdW = faceW ? faceW.clone() : fc.clone().sub(sc); fwdW.addScaledVector(upW, -fwdW.dot(upW)); if (fwdW.lengthSq() < 1e-8) fwdW.set(0, 0, -1); fwdW.normalize();
     hb.updateMatrixWorld(true);
     const inv = hb.getWorldQuaternion(new THREE.Quaternion()).invert();
     const cL = hb.worldToLocal(cW.clone()), fL = fwdW.applyQuaternion(inv).normalize(), uL = upW.clone().applyQuaternion(inv).normalize();
@@ -264,6 +264,8 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, o
         body.quaternion.setFromAxisAngle(Y, Math.PI); body.position.set(0, 0, 0);
         ac.time = Math.max(0, Math.min(ac.getClip().duration - 1e-3, p.clip.phase * ac.getClip().duration)); mixer.update(0);
         if (p.hold) { root.updateMatrixWorld(true); for (const hd of p.hold) twoBone(hd.left ? arms.L : arms.R, hd.target, hd.pole); }
+        // in a clip the body faces the rider frame's nose (-z): the surest moment to learn which way the face points
+        if (skim && !hairSim && headVerts.length) { root.updateMatrixWorld(true); initHair(new THREE.Vector3(0, 0, -1).applyQuaternion(root.getWorldQuaternion(new THREE.Quaternion()))); }
         return;
       }
       if (playing) { playing.stop(); playing.enabled = false; playing = null; }
@@ -350,7 +352,7 @@ export function createRider(parent: THREE.Object3D, boardMesh: THREE.Object3D, o
     /** World position of the head (first-person camera). */
     headWorld(out: THREE.Vector3) { if (head) (head as THREE.Object3D).getWorldPosition(out); else root.getWorldPosition(out).setY(1.6); return out; },
     /** Step the clothes (after update has posed the bones). */
-    clothStep(dt: number) { const r = root.getWorldPosition(new THREE.Vector3()); for (const c of clothes) c.step(Math.min(dt, 1 / 30), r); if (skim && !hairSim && ready && headVerts.length) initHair(); hairSim?.step(Math.min(dt, 1 / 30)); },
+    clothStep(dt: number) { const r = root.getWorldPosition(new THREE.Vector3()); for (const c of clothes) c.step(Math.min(dt, 1 / 30), r); hairSim?.step(Math.min(dt, 1 / 30)); },
     /** Air moving past the rider (m/s, world: minus the rider's velocity): the clothes and hair stream back and flutter. */
     setWind(x: number, y: number, z: number) { for (const c of clothes) c.wind.set(x, y, z); hairSim?.wind.set(x, y, z); },
   };

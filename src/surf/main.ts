@@ -268,22 +268,20 @@ function render() {
   looseBoard.visible = onFoot || s.bailT > 0;
   pose.hold = undefined;
   if (s.mode === 'run') {
-    // held the skimmer's way for the drop: flat at the waist in both hands, a hand on each rail, just in front of the hips and a
-    // little to the back-hand side (goofy: left, regular: right), nose forward and tipped up a touch; it bobs with the stride
-    const out = right.clone().multiplyScalar(s.goofy ? -1 : 1);
-    const bob = 0.02 * Math.sin(s.runPhase * Math.PI * 4) * Math.min(1, s.V / 3);
-    const centre = new THREE.Vector3(s.x, s.y, s.z).addScaledVector(up, 0.86 + bob).addScaledVector(fwd, 0.3).addScaledVector(out, 0.12);
-    const by = up.clone().applyAxisAngle(right, 0.1), bz = fwd.clone().negate().applyAxisAngle(right, 0.1);
+    // carried the skimmer's way: on the hip of the back-hand side (goofy: left hip, regular: right hip). The hand hangs at the
+    // hip holding the board's inside rail (fingers under, thumb on the deck); the board is tucked flat against the hip and sticks
+    // out to the side, nose forward, its outer rail tipped down a little; it rides with the hip, bobbing with the stride
+    const sd = s.goofy ? -1 : 1, out = right.clone().multiplyScalar(sd);
+    const bob = 0.018 * Math.sin(s.runPhase * Math.PI * 4) * Math.min(1, s.V / 3);
+    const grip = new THREE.Vector3(s.x, s.y, s.z).addScaledVector(up, 0.9 + bob).addScaledVector(out, 0.19).addScaledVector(fwd, 0.02);
+    const centre = grip.clone().addScaledVector(out, SKIM.W / 2 - 0.05).addScaledVector(fwd, 0.1);
+    // board frame: nose forward, deck up, rolled so the outer rail drops 0.3 rad, nose up 0.07
+    const by = up.clone().applyAxisAngle(fwd, -sd * 0.3), bz = fwd.clone().negate();
+    by.applyAxisAngle(right, 0.07); bz.applyAxisAngle(right, 0.07);
     const bx = new THREE.Vector3().crossVectors(by, bz).normalize(); bz.crossVectors(bx, by).normalize();
     looseBoard.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(bx, by, bz));
-    looseBoard.position.copy(centre);
-    // hands on the rails at the board's middle, a touch back toward the tail
-    const railR = centre.clone().addScaledVector(right, SKIM.W / 2 - 0.04).addScaledVector(fwd, -0.05).addScaledVector(up, 0.02);
-    const railL = centre.clone().addScaledVector(right, -(SKIM.W / 2 - 0.04)).addScaledVector(fwd, -0.05).addScaledVector(up, 0.02);
-    pose.hold = [
-      { left: false, target: railR, pole: right.clone().multiplyScalar(0.7).addScaledVector(fwd, -0.5).addScaledVector(up, -0.3) },
-      { left: true, target: railL, pole: right.clone().multiplyScalar(-0.7).addScaledVector(fwd, -0.5).addScaledVector(up, -0.3) },
-    ];
+    looseBoard.position.copy(centre).addScaledVector(out, -0.04 * 0.3);   // the outer rail's drop pivots about the hand
+    pose.hold = [{ left: s.goofy, target: grip, pole: out.clone().multiplyScalar(0.5).addScaledVector(fwd, -0.6) }];
   }
   if (s.railGrab && s.bailT <= 0) {
     // the back hand on the wave-side rail (whichever rail sits higher on the face), just behind the middle
