@@ -75,7 +75,7 @@ const paintMenu = () => {
   <div><b>Camera</b>: VIEW cycles low / follow / first person / board cam (pad Y, key V); ◀▶ swaps the shoulder (D-pad left / right, [ ]).</div>
   <div style="margin-bottom:14px"><b>Respawn</b>: pad D-pad down sets the spot, up goes back (keys P / Backspace). Pad Back swaps stance.</div>
   <div style="display:flex;gap:8px;margin-bottom:14px"><button id="pin" style="${b(false)}">Set respawn here</button><button id="resp" style="${b(false)}">Respawn</button></div>
-  <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The old Descent (mountain, wingsuit) is at <a href="/legacy.html">/legacy.html</a>.</div>
+  <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">Descent (the wingsuit game) is at <a href="/">the front page</a>; the old skate-and-fly mountain is at <a href="/legacy.html">/legacy.html</a>.</div>
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#15171a;color:#f3f2ee;font:800 14px system-ui">Back to skating</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#st-g')!.onclick = () => { saveSettings({ goofy: true }); paintMenu(); };

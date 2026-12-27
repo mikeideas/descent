@@ -44,7 +44,7 @@ export function makeSkimboard() {
     const gr = c.createLinearGradient(0, 120, 256, 520); gr.addColorStop(0, '#16b5c4'); gr.addColorStop(1, '#ff7a3c');
     c.fillStyle = gr; c.save(); c.translate(128, 330); c.rotate(-0.42); c.fillRect(-160, -22, 320, 44); c.restore();
     c.fillStyle = '#10222a'; c.font = '900 30px system-ui'; c.textAlign = 'center';
-    c.save(); c.translate(128, 210); c.rotate(-Math.PI / 2); c.fillText('DESCENT', 0, 11); c.restore();
+    c.save(); c.translate(128, 210); c.rotate(-Math.PI / 2); c.fillText('SKIMDECK', 0, 11); c.restore();
   });
   const bottomTex = canvasTex(256, 640, (c) => {
     weave(c, 256, 640, 8, '#141518', '#30343a');

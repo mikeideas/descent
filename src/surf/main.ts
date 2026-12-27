@@ -1,4 +1,4 @@
-// Descent: Endless Barrel, a skimboarding game. Run down the beach with the board, drop it on the wet sand and step on, skim out
+// Skimdeck, a skimboarding game (it was 'Descent: Endless Barrel' until v0.41; Descent is now the wingsuit game, ../descent). Run down the beach with the board, drop it on the wet sand and step on, skim out
 // to one endless shorebreak barrel and ride it with the skate game's two sticks (each stick a foot). ./sim.ts rides at a fixed
 // 60 Hz; this file draws the wave and the beach, poses the rider (the rig's own run and jump clips on the beach), follows with
 // the camera (kept inside the tube and out of the water) and shows the scores.
@@ -150,7 +150,7 @@ const roomLink = () => `${location.origin}${location.pathname}?room=${room.code}
 const setRoom = (code: string) => { if (code) room.join(code); else room.leave(); history.replaceState(null, '', `${location.pathname}${code ? `?room=${code}` : ''}${location.hash}`); };
 const shareRoom = async () => {
   if (!room.code) setRoom(roomCode());
-  try { if (navigator.share && input.touch) await navigator.share({ title: 'Endless Barrel', text: 'Come ride with me', url: roomLink() }); else { await navigator.clipboard.writeText(roomLink()); shareNote = 'Link copied. Send it to a friend.'; } } catch { shareNote = 'Send this link to a friend:'; }
+  try { if (navigator.share && input.touch) await navigator.share({ title: 'Skimdeck', text: 'Come ride with me', url: roomLink() }); else { await navigator.clipboard.writeText(roomLink()); shareNote = 'Link copied. Send it to a friend.'; } } catch { shareNote = 'Send this link to a friend:'; }
   paintMenu();
 };
 { const c = new URLSearchParams(location.search).get('room'); if (validRoom(c)) setTimeout(() => room.join(c)); }
@@ -162,7 +162,7 @@ const setView = (v: View) => { view = v; try { localStorage.setItem('descent.cam
 const paintMenu = () => {
   const fr = settings.goofy ? 'right' : 'left', bk = settings.goofy ? 'left' : 'right';
   const b = (on: boolean) => `flex:1;padding:11px 0;border-radius:10px;font:800 13px system-ui;border:1.5px solid #10222a;background:${on ? '#10222a' : 'transparent'};color:${on ? '#f2f5f4' : '#10222a'}`;
-  card.innerHTML = `<div style="font:800 18px system-ui;margin-bottom:4px">Endless Barrel: skim</div>
+  card.innerHTML = `<div style="font:800 18px system-ui;margin-bottom:4px">Skimdeck</div>
   <div style="display:flex;gap:18px;margin:6px 0 12px;font:800 12px system-ui;letter-spacing:.06em"><div>SESSION<div style="font:900 22px system-ui">${s.score.toLocaleString('en-US')}</div></div><div>BEST RIDE<div style="font:900 22px system-ui">${Math.max(s.bestRide, s.rideScore).toLocaleString('en-US')}</div></div><div>BEST BARREL<div style="font:900 22px system-ui">${s.bestTube.toFixed(1)} s</div></div></div>
   <button id="restart" style="width:100%;padding:11px 0;border-radius:10px;border:1.5px solid #10222a;background:transparent;color:#10222a;font:800 13px system-ui;margin-bottom:14px">Restart the run</button>
   <div style="opacity:.7;margin-bottom:12px">Run down the beach, drop the board on the wet sand, skim out and get barrelled by a shorebreak that never ends.</div>
@@ -189,6 +189,7 @@ const paintMenu = () => {
   <div><b>Carve for speed</b>: S-turns up and down the face pump too. Each turn at the bottom after a real drop presses speed out of the wave (CARVE PUMP); big turns can carry you out of the barrel and ahead of the wave. <b>Snake pump</b>: swing one stick and let the other follow a beat later, like your weight rolling from the front foot to the back: the best pump there is.</div>
   <div style="margin-bottom:14px"><b>Rollover</b>: out on the rolling part of the wave (no lip), race straight up the face: you go up over the top, past the crest, and drop back onto the face. <b>Air</b>: both sticks the same way spins you; load and flick for a flip; GRAB grabs. <b>Score</b>: barrels (deeper is more), wraps, slides, cutbacks, airs.</div>
   <div style="font:12px system-ui;opacity:.6;margin:-6px 0 12px">The skate game is at <a href="/skate">/skate</a>.</div>
+  <div style="font:12px system-ui;opacity:.7;margin:0 0 12px"><a href="/" style="color:inherit">Descent (the wingsuit game) &rsaquo;</a></div>
   <button id="close" style="width:100%;padding:12px 0;border-radius:10px;border:0;background:#10222a;color:#f2f5f4;font:800 14px system-ui">Back to the beach</button>`;
   card.querySelector<HTMLButtonElement>('#st-r')!.onclick = () => { saveSettings({ goofy: false }); paintMenu(); };
   card.querySelector<HTMLButtonElement>('#st-g')!.onclick = () => { saveSettings({ goofy: true }); paintMenu(); };
