@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { SEC, RIB, FACE_IN, FACE_OUT, TUBE_A, TUBE_B, BODY, kindOf, caveOf, tubeP, tubeR, heightAt, floorY, centreX, lineAt, probe, spikesOf, gatesOf,
-  newFlyer, stepFlyer, autopilot, sectionOf, TRIM } from './world';
+  newFlyer, stepFlyer, autopilot, sectionOf, TRIM, OPEN_DIVE, tubeOy, BAR_H } from './world';
 
 describe('the mountain', () => {
   it('alternates caves and spike fields after an open start', () => {
@@ -47,11 +47,27 @@ describe('the mountain', () => {
     while (-f.z < 30 * SEC && t < 600) {
       const q = probe(f.x, f.y, f.z);
       if (q.hit) throw new Error(`autopilot hit ${q.hit} at d=${(-f.z).toFixed(0)} (section ${sectionOf(-f.z)}, ${kindOf(sectionOf(-f.z))})`);
-      const a = autopilot(f); stepFlyer(f, a.pitch, a.roll, 1 / 60, q.inTube ? 0 : q.agl); t += 1 / 60;
+      const a = autopilot(f); stepFlyer(f, a.pitch, a.roll, 1 / 60, q.inTube ? 0 : q.agl, a.tuck); t += 1 / 60;
       minSpeed = Math.min(minSpeed, f.speed); maxSpeed = Math.max(maxSpeed, f.speed);
     }
     expect(-f.z).toBeGreaterThanOrEqual(30 * SEC);
-    expect(minSpeed).toBeGreaterThan(76); expect(maxSpeed).toBeLessThan(220);
+    expect(minSpeed).toBeGreaterThan(70); expect(maxSpeed).toBeLessThan(300);
+  });
+  it('closing the wings dives steeper and flies faster; spread, they cannot follow a cave plunge', () => {
+    const open = newFlyer(0), shut = newFlyer(0);
+    for (let i = 0; i < 480; i++) { stepFlyer(open, -1, 0, 1 / 60, 40, 0); stepFlyer(shut, -1, 0, 1 / 60, 40, 1); }
+    expect(open.gamma).toBeGreaterThan(OPEN_DIVE - 0.01); expect(shut.gamma).toBeLessThan(OPEN_DIVE - 0.4); expect(shut.speed).toBeGreaterThan(open.speed + 30);
+    for (const k of [1, 3, 9, 21]) {
+      const c = caveOf(k)!; let steep = 0;
+      for (let u = 400; u < 500; u += 2) { const a = tubeP(c, u), b = tubeP(c, u + 2); steep = Math.min(steep, Math.atan2(b[1] - a[1], Math.hypot(b[0] - a[0], b[2] - a[2]))); }
+      expect(steep).toBeLessThan(OPEN_DIVE - 0.08);
+      expect(tubeOy(c, 500)).toBeLessThan(0);
+    }
+  });
+  it('a bar gate can only be passed low: the line ducks under the bottom beam, and above it is blocked', () => {
+    const k = 2, g = gatesOf(k).find((x) => x.kind === 'bar')!, d = k * SEC + g.u, a = lineAt(d);
+    expect(a.y - floorY(d)).toBeLessThan(BAR_H - 20);
+    for (let h = BAR_H + 6; h < 125; h += 24) expect(probe(a.x, floorY(d) + h, -d).hit).toBe('spike');
   });
   it('hands off, the suit glides parallel to the slope at its cruising speed; pulling up cannot climb the rib', () => {
     const f = newFlyer(0); for (let i = 0; i < 600; i++) stepFlyer(f, 0, 0, 1 / 60, 40);

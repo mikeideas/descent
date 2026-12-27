@@ -194,7 +194,7 @@ const figure = (() => {
 
 // ---- input: one stick anywhere on the screen (or WASD / arrows / a gamepad) ----
 const keys = new Set<string>();
-addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'Space' || e.code === 'Enter') primary(); });
+addEventListener('keydown', (e) => { keys.add(e.code); if (e.code === 'Enter') primary(); });
 addEventListener('keyup', (e) => keys.delete(e.code));
 let invert = localStorage.getItem('descent.fly.invert') === '1';
 let stickX = 0, stickY = 0, stickId = -1, stickOx = 0, stickOy = 0;
@@ -209,22 +209,33 @@ const stickMove = (e: PointerEvent) => {
   if (m > SR) { stickOx += dx * (1 - SR / m); stickOy += dy * (1 - SR / m); dx *= SR / m; dy *= SR / m; ring.style.left = `${stickOx - 65}px`; ring.style.top = `${stickOy - 65}px`; }   // the stick follows a drifting thumb
   stickX = dx / SR; stickY = dy / SR; knob.style.transform = `translate(${dx}px,${dy}px)`;
 };
+// the left half of a touch screen is the wings: touch = half closed, slide down = fully closed, slide up = barely, let go = spread
+let wingId = -1, wingOy = 0, wingTouch = 0;
+const gauge = css(document.createElement('div'), 'position:fixed;z-index:3;pointer-events:none;left:max(12px,env(safe-area-inset-left));top:34%;width:10px;height:32%;border-radius:6px;border:1.5px solid rgba(255,246,228,.45);background:rgba(20,16,24,.25);overflow:hidden;display:none');
+const gaugeFill = css(document.createElement('div'), 'position:absolute;left:0;right:0;top:0;height:0;background:#ffd27a');
+const gaugeLabel = css(document.createElement('div'), 'position:fixed;z-index:3;pointer-events:none;left:max(28px,calc(env(safe-area-inset-left) + 16px));top:34%;color:#fff6e4;font:800 10px system-ui;letter-spacing:.12em;opacity:.75;text-shadow:0 1px 3px rgba(0,0,0,.6);display:none');
+gaugeLabel.textContent = 'WINGS'; gauge.appendChild(gaugeFill); document.body.append(gauge, gaugeLabel);
+const wingMove = (e: PointerEvent) => { wingTouch = Math.min(1, Math.max(0.15, 0.55 + (e.clientY - wingOy) / 110)); };
 cv.addEventListener('pointerdown', (e) => {
-  wake(); if (stickId !== -1) return;
+  wake();
+  if (e.pointerType !== 'mouse' && e.clientX < innerWidth / 2) { if (wingId === -1) { wingId = e.pointerId; cv.setPointerCapture(e.pointerId); wingOy = e.clientY; wingMove(e); } e.preventDefault(); return; }
+  if (stickId !== -1) return;
   stickId = e.pointerId; cv.setPointerCapture(e.pointerId); stickOx = e.clientX; stickOy = e.clientY;
   ring.style.left = `${stickOx - 65}px`; ring.style.top = `${stickOy - 65}px`; ring.style.display = 'block'; stickMove(e); e.preventDefault();
 });
-cv.addEventListener('pointermove', (e) => { if (e.pointerId === stickId) stickMove(e); });
-const stickUp = (e: PointerEvent) => { if (e.pointerId !== stickId) return; stickId = -1; stickX = stickY = 0; knob.style.transform = ''; ring.style.display = 'none'; };
+cv.addEventListener('pointermove', (e) => { if (e.pointerId === stickId) stickMove(e); else if (e.pointerId === wingId) wingMove(e); });
+const stickUp = (e: PointerEvent) => { if (e.pointerId === wingId) { wingId = -1; wingTouch = 0; return; } if (e.pointerId !== stickId) return; stickId = -1; stickX = stickY = 0; knob.style.transform = ''; ring.style.display = 'none'; };
 cv.addEventListener('pointerup', stickUp); cv.addEventListener('pointercancel', stickUp);
 const curve = (v: number) => Math.sign(v) * Math.pow(Math.min(1, Math.abs(v)), 1.4);
-function readStick(): { pitch: number; roll: number } {
+function readStick(): { pitch: number; roll: number; tuck: number } {
   let roll = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
   let pitch = (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0);
   if (Math.abs(stickX) > 0.06 || Math.abs(stickY) > 0.06) { roll = curve(stickX); pitch = curve(stickY); }
   const gp = navigator.getGamepads?.()[0];
   if (gp) { if (Math.abs(gp.axes[0]) > 0.12) roll = gp.axes[0]; if (Math.abs(gp.axes[1]) > 0.12) pitch = gp.axes[1]; }
-  return { roll, pitch: invert ? -pitch : pitch };
+  let tuck = Math.max(wingTouch, keys.has('Space') || keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
+  if (gp) tuck = Math.max(tuck, gp.buttons[6]?.value ?? 0, gp.buttons[0]?.pressed ? 1 : 0);
+  return { roll, pitch: invert ? -pitch : pitch, tuck };
 }
 
 // ---- sound: wind that rises with the speed, a chime for the lights ----
@@ -286,7 +297,7 @@ function paintOver() {
   <p>${title ? 'Fly the mountain. Turn into the caves. Thread the spikes.' : `Score ${Math.round(score).toLocaleString('en-US')} &middot; ${(-f.z / 1000).toFixed(1)} km &middot; ${crashes} crash${crashes === 1 ? '' : 'es'}`}</p>
   <button id="go">${title ? 'FLY' : 'KEEP FLYING'}</button>
   ${title ? '' : '<button id="re">Start again from the top</button>'}
-  <p style="margin-top:16px;font-size:13px;opacity:.8">${PHONE ? 'Drag anywhere to steer: left and right bank.' : 'Drag, or use WASD / the arrow keys: left and right bank.'} ${invert ? 'Push up to climb, pull down to dive.' : 'Pull down to climb, push up to dive.'} Follow the lights.</p>
+  <p style="margin-top:16px;font-size:13px;opacity:.8">${PHONE ? '<b>Right thumb</b> steers: left and right bank.' : 'Drag, or use WASD / the arrow keys: left and right bank.'} ${invert ? 'Push up to climb, pull down to dive.' : 'Pull down to climb, push up to dive.'}<br>${PHONE ? '<b>Left thumb</b> closes the wings: hold to go faster and dive steeper, slide down to close them all the way, let go to spread them.' : '<b>Space or Shift</b> closes the wings: faster, and a steeper dive.'} Some drops and gates need it. Follow the lights.</p>
   <button id="inv">Swap up and down</button>
   ${best ? `<p style="font-size:12px;opacity:.7">Best ${Math.round(best).toLocaleString('en-US')} &middot; furthest ${bestKm.toFixed(1)} km</p>` : ''}
   <a href="/skimdeck">Skimdeck (the skimboard game) &rsaquo;</a>
@@ -329,7 +340,7 @@ function step(dt: number) {
   px = f.x; py = f.y; pz = f.z;
   const before = W.probe(f.x, f.y, f.z);
   const inp = mode === 'title' || AUTO ? W.autopilot(f) : readStick();
-  W.stepFlyer(f, inp.pitch, inp.roll, dt, before.inTube ? 0 : before.agl);
+  W.stepFlyer(f, inp.pitch, inp.roll, dt, before.inTube ? 0 : before.agl, inp.tuck);
   const q = W.probe(f.x, f.y, f.z), d = -f.z, k = W.sectionOf(d), u = d - k * W.SEC;
   if (q.hit) { crash(q.hit); return; }
   if (mode !== 'fly') { lastD = d; return; }
@@ -341,6 +352,8 @@ function step(dt: number) {
     add(tight ? 250 : 100); pop(tight ? `NEEDLE THREADED +${250 * mult()}` : `THREADED +${100 * mult()}`); tone(7, 0.5, 0.07); tone(tight ? 19 : 12, 0.7, 0.05); nearMin = 999;
   }
   if (q.inTube && !wasTube) pop('INTO THE CAVE');
+  if (W.caveOf(k) && lu < 330 && u >= 330) pop('THE FLOOR DROPS: CLOSE YOUR WINGS');
+  for (const g of W.gatesOf(k)) if (g.kind === 'bar' && lu < g.u - 150 && u >= g.u - 150) pop('DUCK UNDER');
   if (W.caveOf(k) && lu < W.TUBE_B && u >= W.TUBE_B && wasTube) { streak += 2; add(500); pop(`CAVE CLEARED +${500 * mult()}`); tone(0, 0.6, 0.08); tone(7, 0.7, 0.06); tone(12, 0.9, 0.06); nearMin = 999; }
   if (u > W.TUBE_A + 20 && u < W.TUBE_B - 5) wasTube = wasTube || q.inTube; else if (u < W.TUBE_A) wasTube = false;
   orbT += dt; if (orbT > 2.5) orbRun = 0;
@@ -362,7 +375,8 @@ function render(alpha: number) {
   refreshChunks(d, chunks.size ? 1 : 99); refreshSection(k);
   W.dirOf(f, _d);
   figure.position.set(x, y, z); figure.rotation.set(f.gamma + 0.06, -f.yaw, -f.roll * 1.05 + Math.sin(now / 90) * 0.012);
-  figure.visible = mode !== 'crash';
+  figure.visible = mode !== 'crash'; figure.scale.set(2.1 * (1 - 0.55 * f.tuck), 2.1, 2.1);
+  gaugeFill.style.height = `${Math.round(f.tuck * 100)}%`; gauge.style.display = gaugeLabel.style.display = PHONE && (mode === 'fly' || mode === 'crash') ? 'block' : 'none';
   // the camera rides behind and a little above, banks with the turn, and stays inside a tunnel and out of the ground
   const back = mode === 'title' ? 17 : 10.5, rx = Math.cos(f.yaw), rz = Math.sin(f.yaw);
   _v.set(x - _d[0] * back, y - _d[1] * back + 3.6, z - _d[2] * back);
@@ -375,7 +389,7 @@ function render(alpha: number) {
   if (shake > 0) camera.position.add(_a.set(Math.sin(now / 13), Math.cos(now / 17), 0).multiplyScalar(shake * 1.5));
   const bank = f.roll * 0.42; camera.up.set(rx * Math.sin(bank), Math.cos(bank), rz * Math.sin(bank));
   camera.lookAt(look.set(x + _d[0] * 28, y + _d[1] * 28 + 1.5, z + _d[2] * 28));
-  const fov = Math.min(98, 74 + Math.max(0, f.speed - 100) * 0.14); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * dt); camera.updateProjectionMatrix(); }
+  const fov = Math.min(100, 74 + Math.max(0, f.speed - 100) * 0.13); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * dt); camera.updateProjectionMatrix(); }
   // inside the rock it is dark; daylight grows as a mouth comes near
   const want = q.inTube ? Math.min(1, Math.max(0, (q.u - W.FACE_IN + 15) / 110), Math.max(0, (W.FACE_OUT + 25 - q.u) / 170)) : 0;
   dark += (want - dark) * Math.min(1, 5 * dt);

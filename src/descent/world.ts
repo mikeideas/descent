@@ -40,14 +40,14 @@ export const kindOf = (k: number): Kind => (k <= 0 ? 'open' : k % 2 ? 'cave' : '
 export const levelOf = (k: number) => clamp01((k - 1) / 12);
 
 // ---- caves ----
-export interface Cave { k: number; d0: number; side: number; amp: number; wig: number; r0: number; cav: number }
+export interface Cave { k: number; d0: number; side: number; amp: number; wig: number; r0: number; cav: number; drop: number }
 const caveCache = new Map<number, Cave>();
 export function caveOf(k: number): Cave | null {
   if (kindOf(k) !== 'cave') return null;
   let c = caveCache.get(k);
   if (!c) {
     const lv = levelOf(k);
-    c = { k, d0: k * SEC, side: rnd(k, 1) > 0.5 ? 1 : -1, amp: 75 + 25 * rnd(k, 2), wig: 40 * lv * rnd(k, 3), r0: 40 - 9 * lv, cav: 60 + 25 * rnd(k, 4) };
+    c = { k, d0: k * SEC, side: rnd(k, 1) > 0.5 ? 1 : -1, amp: 75 + 25 * rnd(k, 2), wig: 40 * lv * rnd(k, 3), r0: 40 - 9 * lv, cav: 60 + 25 * rnd(k, 4), drop: 60 + 30 * rnd(k, 5) };
     caveCache.set(k, c);
     if (caveCache.size > 40) caveCache.delete(caveCache.keys().next().value as number);
   }
@@ -59,8 +59,9 @@ export function tubeOx(c: Cave, u: number): number {
   return c.side * c.amp * Math.cos(Math.PI * t) + c.wig * Math.sin((2 * Math.PI * (u - FACE_IN)) / 260) * smooth(FACE_IN, FACE_IN + 90, u) * (1 - smooth(FACE_OUT - 90, FACE_OUT, u));
 }
 /** Height of the tunnel's centre line over the gully floor. */
-export function tubeOy(_c: Cave, u: number): number {
-  return 58 - 30 * Math.sin(Math.PI * clamp01((u - FACE_IN) / (FACE_OUT - FACE_IN))) + 20 * smooth(600, FACE_OUT, u);
+export function tubeOy(c: Cave, u: number): number {
+  // the plunge: past the mouth the tunnel drops away steeper than open wings can follow (close them), then eases back up to the exit
+  return 58 - 30 * Math.sin(Math.PI * clamp01((u - FACE_IN) / (FACE_OUT - FACE_IN))) + 20 * smooth(600, FACE_OUT, u) - c.drop * smooth(400, 500, u) * (1 - smooth(550, 800, u));
 }
 /** Tunnel radius: a passage that swells into a cavern in the middle. */
 export const tubeR = (c: Cave, u: number) => c.r0 + c.cav * Math.exp(-(((u - 560) / 95) ** 2));
@@ -113,7 +114,8 @@ export function heightAt(x: number, z: number): number {
 // ---- spikes ----
 /** A jagged cone: base a (radius ra) to tip b (a point). deco = scenery only, never a crash. */
 export interface Spike { ax: number; ay: number; az: number; bx: number; by: number; bz: number; ra: number; deco: boolean; tint: number }
-export interface Gate { u: number; off: number; gap: number; kind: 'fence' | 'aframe' }
+export interface Gate { u: number; off: number; gap: number; kind: 'fence' | 'aframe' | 'bar' }
+export const BAR_H = 50, BAR_DIP = 21;     // a bar gate: a grate of beams from this height up; the line ducks to LINE_H - BAR_DIP under it
 const gateCache = new Map<number, Gate[]>();
 export function gatesOf(k: number): Gate[] {
   let g = gateCache.get(k);
@@ -125,7 +127,7 @@ export function gatesOf(k: number): Gate[] {
     let prev = 0;
     for (let i = 0; i < 7; i++) {
       prev = clamp(prev + (rnd(k, 20 + i) * 2 - 1) * (30 + 30 * lv), -80, 80);
-      g.push({ u: 180 + i * 110, off: prev, gap: lerp(58, 32, lv), kind: i % 2 ? 'aframe' : 'fence' });
+      g.push({ u: 180 + i * 110, off: prev, gap: lerp(58, 32, lv), kind: i % 3 === 2 ? 'bar' : i % 3 === 1 ? 'aframe' : 'fence' });
     }
   }
   gateCache.set(k, g);
@@ -152,9 +154,14 @@ export function spikesOf(k: number): Spike[] {
       spire(g.u - 7, g.off + 46, 9, 165, -74, 0); spire(g.u + 7, g.off - 46, 9, 165, 74, 0);
       inner = 46;
     }
+    if (g.kind === 'bar') {
+      // a grate across the gap: beams from both sides at four heights, so the only way through is low, under the bottom one
+      const d = d0 + g.u, cx = centreX(d) + g.off, fy = floorY(d), w = inner + 14;
+      for (let h = 0; h < 4; h++) for (const s of [-1, 1]) out.push({ ax: cx + s * w, ay: fy + BAR_H + 6 + h * 24, az: -d + s * 3, bx: cx - s * w, by: fy + BAR_H + 6 + h * 24 + (r() - 0.5) * 8, bz: -d + s * 3, ra: 7, deco: false, tint: r() });
+    }
     for (const s of [-1, 1]) {
       let ra = 8 + 5 * r(), o = g.off + s * (inner + ra), j = 0;
-      while (Math.abs(o) < 300) {
+      while (Math.abs(o) < 270) {
         const edge = j === 0 && g.kind === 'fence';
         spire(g.u + (edge ? 0 : (r() - 0.5) * 16), o, ra, 140 + 90 * r(), edge ? -s * 3 : (r() - 0.5) * 26, (r() - 0.5) * 30);
         const nr = 8 + 5 * r(); o += s * (ra + nr) * 0.82; ra = nr; j++;
@@ -253,7 +260,9 @@ export function lineAt(d: number): { x: number; y: number } {
     else { const t = smooth(TUBE_B, SEC - 10, u); off = tubeOx(c, TUBE_B) * (1 - t); y = lerp(tubeOy(c, TUBE_B), LINE_H, t); }
   } else {
     let pu = 0, po = 0;
-    for (const g of gatesOf(k)) { if (u <= g.u) { off = lerp(po, g.off, smooth(pu, g.u, u)); pu = -1; break; } pu = g.u; po = g.off; }
+    const gs = gatesOf(k);
+    for (const g of gs) if (g.kind === 'bar') y -= BAR_DIP * (1 - smooth(8, 75, Math.abs(u - g.u)));
+    for (const g of gs) { if (u <= g.u) { off = lerp(po, g.off, smooth(pu, g.u, u)); pu = -1; break; } pu = g.u; po = g.off; }
     if (pu >= 0) off = po * (1 - smooth(pu, SEC, u));
   }
   return { x: centreX(d) + off, y: floorY(d) + y };
@@ -262,37 +271,45 @@ export function lineAt(d: number): { x: number; y: number } {
 // ---- flight ----
 // An arcade wingsuit: the stick sets the glide angle directly (so a tunnel can be flown by eye), gravity and drag set the speed.
 const DEG = Math.PI / 180;
-export const TRIM = -Math.atan(SLOPE);          // hands off: glide parallel to the mountain
-const G_UP = 12 * DEG, G_DN = -62 * DEG, GA = 16;
-export interface Flyer { x: number; y: number; z: number; yaw: number; gamma: number; roll: number; speed: number }
+export const TRIM = -Math.atan(SLOPE);          // hands off, wings spread: glide parallel to the mountain
+export const OPEN_DIVE = -44 * (Math.PI / 180);
+const G_UP = 12 * DEG, GA = 16;
+const G_DN_OPEN = -44 * DEG, G_DN_SHUT = -78 * DEG;   // the steepest dive with the wings spread, and with them closed
+export interface Flyer { x: number; y: number; z: number; yaw: number; gamma: number; roll: number; speed: number; tuck: number }   // tuck: 0 wings spread .. 1 wings closed
 export const cruise = (k: number) => 120 + 28 * levelOf(k);   // doubled in v0.42 (Michael: "double the speed")
 export function newFlyer(d = 0): Flyer {
   const a = lineAt(d), b = lineAt(d + 20);
-  return { x: a.x, y: a.y, z: -d, yaw: Math.atan2(b.x - a.x, 20), gamma: TRIM, roll: 0, speed: cruise(sectionOf(d)) };
+  return { x: a.x, y: a.y, z: -d, yaw: Math.atan2(b.x - a.x, 20), gamma: TRIM, roll: 0, speed: cruise(sectionOf(d)), tuck: 0 };
 }
 /** Unit vector of travel. Heading 0 looks down the gully (-z); positive yaw turns right (+x). */
 export function dirOf(f: Flyer, out: V3 = [0, 0, 0]): V3 {
   const cg = Math.cos(f.gamma); out[0] = Math.sin(f.yaw) * cg; out[1] = Math.sin(f.gamma); out[2] = -Math.cos(f.yaw) * cg; return out;
 }
-/** pitchIn, rollIn in -1..1; positive pitchIn pulls up. agl = height over the ground (pass 0 inside a tunnel). */
-export function stepFlyer(f: Flyer, pitchIn: number, rollIn: number, dt: number, agl: number): void {
-  let gt = pitchIn >= 0 ? TRIM + pitchIn * (G_UP - TRIM) : TRIM + pitchIn * (TRIM - G_DN);
+/** The glide angles the stick can reach at a given tuck: hands-off, full pull, full push. */
+function reach(tuck: number) { return { trim: TRIM - 20 * DEG * tuck, up: lerp(G_UP, -10 * DEG, tuck), dn: lerp(G_DN_OPEN, G_DN_SHUT, tuck) }; }
+/** pitchIn, rollIn in -1..1; positive pitchIn pulls up. agl = height over the ground (pass 0 inside a tunnel).
+ *  tuckIn 0..1 closes the wings: less lift (the glide steepens and the dive limit deepens), half the drag (faster), slower turns. */
+export function stepFlyer(f: Flyer, pitchIn: number, rollIn: number, dt: number, agl: number, tuckIn = 0): void {
+  f.tuck += (clamp01(tuckIn) - f.tuck) * Math.min(1, 8 * dt);
+  const R = reach(f.tuck);
+  let gt = pitchIn >= 0 ? R.trim + pitchIn * (R.up - R.trim) : R.trim + pitchIn * (R.trim - R.dn);
   if (f.speed < 84) gt = Math.min(gt, lerp(TRIM - 8 * DEG, G_UP, clamp01((f.speed - 56) / 28)));   // too slow: the nose drops
   gt = Math.min(gt, lerp(G_UP, TRIM - 5 * DEG, smooth(85, 125, agl)));                              // the air thins high over the slope
   f.gamma += (gt - f.gamma) * Math.min(1, 6 * dt);
   f.roll += (clamp(rollIn, -1, 1) * 1.15 - f.roll) * Math.min(1, 8 * dt);
-  f.yaw += Math.sin(f.roll) * 1.7 * dt;
+  f.yaw += Math.sin(f.roll) * 1.7 * (1 - 0.3 * f.tuck) * dt;
   { const d = -f.z, h = Math.atan2(centreX(d + 10) - centreX(d - 10), 20); f.yaw = clamp(f.yaw, h - 1.2, h + 1.2); }   // no turning back up the mountain
-  const vt = cruise(sectionOf(-f.z)), drag = (GA * Math.sin(-TRIM)) / (vt * vt);
-  f.speed = clamp(f.speed + (-GA * Math.sin(f.gamma) - drag * f.speed * f.speed * (1 + 0.25 * Math.abs(Math.sin(f.roll)))) * dt, 44, 260);
+  const vt = cruise(sectionOf(-f.z)), drag = ((GA * Math.sin(-TRIM)) / (vt * vt)) * (1 - 0.6 * f.tuck);
+  f.speed = clamp(f.speed + (-GA * Math.sin(f.gamma) - drag * f.speed * f.speed * (1 + 0.25 * Math.abs(Math.sin(f.roll)))) * dt, 44, 300);
   const cg = Math.cos(f.gamma);
   f.x += Math.sin(f.yaw) * cg * f.speed * dt; f.y += Math.sin(f.gamma) * f.speed * dt; f.z -= Math.cos(f.yaw) * cg * f.speed * dt;
 }
 /** Stick inputs that follow the guide line (the title screen's demo flight, and the tests' proof that the course can be flown). */
-export function autopilot(f: Flyer): { pitch: number; roll: number } {
+export function autopilot(f: Flyer): { pitch: number; roll: number; tuck: number } {
   const d = -f.z, look = Math.max(40, f.speed * 0.4), a = lineAt(d + look);
   let dyaw = Math.atan2(a.x - f.x, look) - f.yaw;
   while (dyaw > Math.PI) dyaw -= 2 * Math.PI; while (dyaw < -Math.PI) dyaw += 2 * Math.PI;
   const g = Math.atan2(a.y - f.y, look);
-  return { roll: clamp(dyaw * 3.2, -1, 1), pitch: clamp(g >= TRIM ? (g - TRIM) / (G_UP - TRIM) : (g - TRIM) / (TRIM - G_DN), -1, 1) };
+  const tuck = clamp01((G_DN_OPEN + 12 * DEG - g) / (14 * DEG)), R = reach(f.tuck);      // closes the wings when the line falls away steeper than they can follow
+  return { roll: clamp(dyaw * 3.2, -1, 1), pitch: clamp(g >= R.trim ? (g - R.trim) / (R.up - R.trim) : (g - R.trim) / (R.trim - R.dn), -1, 1), tuck };
 }
