@@ -323,7 +323,7 @@ function step(dt: number) {
   if (mode === 'pause') return;
   if (mode === 'crash') {
     crashT -= dt;
-    if (crashT <= 0) { f = W.newFlyer(Math.max(0, crashD - 170)); px = f.x; py = f.y; pz = f.z; lastD = -f.z; nearMin = 999; wasTube = false; mode = 'fly'; }
+    if (crashT <= 0) { f = W.newFlyer(Math.max(0, crashD - 280)); px = f.x; py = f.y; pz = f.z; lastD = -f.z; nearMin = 999; wasTube = false; mode = 'fly'; }
     return;
   }
   px = f.x; py = f.y; pz = f.z;
@@ -334,7 +334,7 @@ function step(dt: number) {
   if (q.hit) { crash(q.hit); return; }
   if (mode !== 'fly') { lastD = d; return; }
   // the score: distance, lights, gates threaded, caves cleared; three clean ones in a row raise the multiplier
-  add(f.speed * dt * 0.1); nearMin = Math.min(nearMin, q.near);
+  add(f.speed * dt * 0.05); nearMin = Math.min(nearMin, q.near);
   const lu = lastD - k * W.SEC;
   for (const g of W.gatesOf(k)) if (lu < g.u + 8 && u >= g.u + 8) {
     streak++; const tight = nearMin < 6;
@@ -346,8 +346,8 @@ function step(dt: number) {
   orbT += dt; if (orbT > 2.5) orbRun = 0;
   for (let j = orbs.length - 1; j >= 0; j--) {
     const o = orbs[j];
-    if (o.z < f.z - 60 || o.z > f.z + 20) continue;
-    if ((o.x - f.x) ** 2 + (o.y - f.y) ** 2 + (o.z - f.z) ** 2 < 11 * 11) { got.add(o.i); orbs.splice(j, 1); paintOrbs(); add(10); tone(SCALE[Math.min(SCALE.length - 1, orbRun)] + 3, 0.4, 0.05); orbRun++; orbT = 0; }
+    if (o.z < f.z - 80 || o.z > f.z + 30) continue;
+    if ((o.x - f.x) ** 2 + (o.y - f.y) ** 2 + (o.z - f.z) ** 2 < 13 * 13) { got.add(o.i); orbs.splice(j, 1); paintOrbs(); add(10); tone(SCALE[Math.min(SCALE.length - 1, orbRun)] + 3, 0.4, 0.05); orbRun++; orbT = 0; }
   }
   lastD = d;
 }
@@ -366,7 +366,7 @@ function render(alpha: number) {
   // the camera rides behind and a little above, banks with the turn, and stays inside a tunnel and out of the ground
   const back = mode === 'title' ? 17 : 10.5, rx = Math.cos(f.yaw), rz = Math.sin(f.yaw);
   _v.set(x - _d[0] * back, y - _d[1] * back + 3.6, z - _d[2] * back);
-  camPos.lerp(_v, 1 - Math.exp(-9 * dt));
+  camPos.lerp(_v, 1 - Math.exp(-14 * dt));
   const c = W.caveOf(W.sectionOf(-camPos.z)), q = W.probe(x, y, z);
   let inside = false;
   if (c) { const n = W.tubeNearest(c, camPos.x, camPos.y, camPos.z), R = W.tubeR(c, n.u) - 5; if (q.inTube && n.dist > R) { const p = W.tubeP(c, n.u); _a.set(p[0], p[1], p[2]); camPos.sub(_a).multiplyScalar(R / n.dist).add(_a); } inside = q.inTube; }
@@ -375,7 +375,7 @@ function render(alpha: number) {
   if (shake > 0) camera.position.add(_a.set(Math.sin(now / 13), Math.cos(now / 17), 0).multiplyScalar(shake * 1.5));
   const bank = f.roll * 0.42; camera.up.set(rx * Math.sin(bank), Math.cos(bank), rz * Math.sin(bank));
   camera.lookAt(look.set(x + _d[0] * 28, y + _d[1] * 28 + 1.5, z + _d[2] * 28));
-  const fov = 70 + Math.max(0, f.speed - 50) * 0.3; if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * dt); camera.updateProjectionMatrix(); }
+  const fov = Math.min(98, 74 + Math.max(0, f.speed - 100) * 0.14); if (Math.abs(camera.fov - fov) > 0.05) { camera.fov += (fov - camera.fov) * Math.min(1, 4 * dt); camera.updateProjectionMatrix(); }
   // inside the rock it is dark; daylight grows as a mouth comes near
   const want = q.inTube ? Math.min(1, Math.max(0, (q.u - W.FACE_IN + 15) / 110), Math.max(0, (W.FACE_OUT + 25 - q.u) / 170)) : 0;
   dark += (want - dark) * Math.min(1, 5 * dt);
@@ -383,7 +383,7 @@ function render(alpha: number) {
   sun.intensity = 2.7 - 2.45 * dark; hemi.intensity = 1.15 - 0.5 * dark; lamp.intensity = 2600 * dark; lamp.position.set(x + _d[0] * 34, y + _d[1] * 34 + 7, z + _d[2] * 34);
   sun.position.set(x + SUN.x * 400, y + SUN.y * 400, z + SUN.z * 400); sun.target.position.set(x, y, z);
   sky.position.copy(camera.position);
-  if (windGain && windFilter && ac) { const on = mode === 'fly' || mode === 'title' ? 1 : 0; windGain.gain.setTargetAtTime(on * Math.min(0.2, 0.03 + (f.speed / 100) ** 2 * 0.13), ac.currentTime, 0.15); windFilter.frequency.setTargetAtTime(280 + f.speed * 9, ac.currentTime, 0.2); }
+  if (windGain && windFilter && ac) { const on = mode === 'fly' || mode === 'title' ? 1 : 0; windGain.gain.setTargetAtTime(on * Math.min(0.2, 0.03 + (f.speed / 200) ** 2 * 0.13), ac.currentTime, 0.15); windFilter.frequency.setTargetAtTime(280 + f.speed * 5, ac.currentTime, 0.2); }
   hudT -= dt;
   if (hudT <= 0) {
     hudT = 0.1; const show = mode === 'fly' || mode === 'crash';

@@ -36,23 +36,26 @@ describe('the mountain', () => {
     }
     expect(spikesOf(2).length).toBeGreaterThan(100);
   });
+  it('the spikes on screen at once fit the one instanced mesh (1000)', () => {
+    for (let k = 0; k < 40; k++) { let n = 0; for (let i = k - 1; i <= k + 3; i++) n += spikesOf(i).length; expect(n).toBeLessThan(1000); }
+  });
   it('the guide line never touches rock or a spike, for 40 km', () => {
     for (let d = 0; d < 40 * SEC; d += 2) { const a = lineAt(d), q = probe(a.x, a.y, -d, BODY + 3); if (q.hit) throw new Error(`line hits ${q.hit} at d=${d}`); }
   });
   it('the course can be flown: the autopilot gets 30 km down it without a crash', () => {
     const f = newFlyer(0); let t = 0, minSpeed = 999, maxSpeed = 0;
-    while (-f.z < 30 * SEC && t < 900) {
+    while (-f.z < 30 * SEC && t < 600) {
       const q = probe(f.x, f.y, f.z);
       if (q.hit) throw new Error(`autopilot hit ${q.hit} at d=${(-f.z).toFixed(0)} (section ${sectionOf(-f.z)}, ${kindOf(sectionOf(-f.z))})`);
       const a = autopilot(f); stepFlyer(f, a.pitch, a.roll, 1 / 60, q.inTube ? 0 : q.agl); t += 1 / 60;
       minSpeed = Math.min(minSpeed, f.speed); maxSpeed = Math.max(maxSpeed, f.speed);
     }
     expect(-f.z).toBeGreaterThanOrEqual(30 * SEC);
-    expect(minSpeed).toBeGreaterThan(38); expect(maxSpeed).toBeLessThan(110);
+    expect(minSpeed).toBeGreaterThan(76); expect(maxSpeed).toBeLessThan(220);
   });
   it('hands off, the suit glides parallel to the slope at its cruising speed; pulling up cannot climb the rib', () => {
     const f = newFlyer(0); for (let i = 0; i < 600; i++) stepFlyer(f, 0, 0, 1 / 60, 40);
-    expect(f.gamma).toBeCloseTo(TRIM, 2); expect(f.speed).toBeGreaterThan(55); expect(f.speed).toBeLessThan(66);
+    expect(f.gamma).toBeCloseTo(TRIM, 2); expect(f.speed).toBeGreaterThan(112); expect(f.speed).toBeLessThan(130);
     const g = newFlyer(0); let top = -1e9, agl = 40;
     for (let i = 0; i < 1200; i++) { stepFlyer(g, 1, 0, 1 / 60, agl); agl = g.y - heightAt(g.x, g.z); top = Math.max(top, agl); if (agl < 2) break; }
     expect(top).toBeLessThan(RIB - 120);

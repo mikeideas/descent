@@ -120,12 +120,12 @@ export function gatesOf(k: number): Gate[] {
   if (g) return g;
   g = [];
   const kind = kindOf(k), lv = levelOf(k);
-  if (kind === 'open' && k === 0) g.push({ u: 650, off: 0, gap: 84, kind: 'fence' });
+  if (kind === 'open' && k === 0) g.push({ u: 400, off: 0, gap: 90, kind: 'fence' }, { u: 700, off: 25, gap: 80, kind: 'fence' });
   else if (kind === 'spikes') {
     let prev = 0;
-    for (let i = 0; i < 5; i++) {
-      prev = clamp(prev + (rnd(k, 20 + i) * 2 - 1) * (40 + 45 * lv), -80, 80);
-      g.push({ u: 220 + i * 150, off: prev, gap: lerp(54, 28, lv), kind: i % 2 ? 'aframe' : 'fence' });
+    for (let i = 0; i < 7; i++) {
+      prev = clamp(prev + (rnd(k, 20 + i) * 2 - 1) * (30 + 30 * lv), -80, 80);
+      g.push({ u: 180 + i * 110, off: prev, gap: lerp(58, 32, lv), kind: i % 2 ? 'aframe' : 'fence' });
     }
   }
   gateCache.set(k, g);
@@ -153,11 +153,27 @@ export function spikesOf(k: number): Spike[] {
       inner = 46;
     }
     for (const s of [-1, 1]) {
-      let ra = 6 + 4 * r(), o = g.off + s * (inner + ra), j = 0;
-      while (Math.abs(o) < 330) {
+      let ra = 8 + 5 * r(), o = g.off + s * (inner + ra), j = 0;
+      while (Math.abs(o) < 300) {
         const edge = j === 0 && g.kind === 'fence';
         spire(g.u + (edge ? 0 : (r() - 0.5) * 16), o, ra, 140 + 90 * r(), edge ? -s * 3 : (r() - 0.5) * 26, (r() - 0.5) * 30);
-        const nr = 6 + 4 * r(); o += s * (ra + nr) * 0.82; ra = nr; j++;
+        const nr = 8 + 5 * r(); o += s * (ra + nr) * 0.82; ra = nr; j++;
+      }
+    }
+  }
+  // between the fences and outside the caves: lone spires standing beside the line, and lances jutting from the gully walls
+  // toward it (never closer than 24 m to the guide line, so the lights always mark a way through)
+  if (k >= 0) {
+    const gates = gatesOf(k), cv = caveOf(k);
+    for (let u = 70, i = 0; u < SEC - 30; u += 55, i++) {
+      if (cv && u > FACE_IN - 70 && u < FACE_OUT + 70) continue;
+      if (gates.some((g) => Math.abs(g.u - u) < 32)) continue;
+      const d = d0 + u, lo = lineAt(d).x - centreX(d), side = i % 2 ? 1 : -1;
+      spire(u, lo + side * (24 + 10 + 70 * r()), 7 + 4 * r(), 90 + 110 * r(), (r() - 0.5) * 30, (r() - 0.5) * 30);
+      if (r() < 0.6) spire(u + 20, lo - side * (30 + 10 + 80 * r()), 6 + 4 * r(), 70 + 90 * r(), (r() - 0.5) * 30, (r() - 0.5) * 30);
+      if (i % 2 === 0) {
+        const ws = r() < 0.5 ? 1 : -1, wx = centreX(d + 28) + ws * 190, wz = -(d + 28), wy = heightAt(wx, wz) - 6, ly = lineAt(d + 28).y;
+        out.push({ ax: wx, ay: wy, az: wz, bx: centreX(d + 28) + lo + ws * (26 + 30 * r()), by: ly + 6 + 40 * r(), bz: wz + (r() - 0.5) * 20, ra: 9 + 4 * r(), deco: false, tint: r() });
       }
     }
   }
@@ -170,14 +186,14 @@ export function spikesOf(k: number): Spike[] {
       out!.push({ ax: A[0], ay: A[1], az: A[2], bx: B[0], by: B[1], bz: B[2], ra, deco, tint: r() });
     };
     // rings of fangs in the passages: they close in from every side and leave the middle to thread
-    const stations = [390, 455, 690, 755].slice(0, 2 + Math.floor(lv * 2.6));
-    const clear = lerp(17, 11, lv);
+    const stations = [375, 430, 485, 655, 710, 765].slice(0, 4 + Math.floor(lv * 2.6));
+    const clear = lerp(18, 12, lv);
     for (const u of stations) {
-      const m = 3 + Math.floor(lv * 3.2), a0 = r() * 6.283, R = tubeR(c, u);
+      const m = 4 + Math.floor(lv * 3.2), a0 = r() * 6.283, R = tubeR(c, u);
       for (let i = 0; i < m; i++) fang(u + (r() - 0.5) * 12, a0 + (i * 6.283) / m + (r() - 0.5) * 0.5, (R - clear) * (0.62 + 0.38 * r()), 4 + 3 * r(), false, false, (r() - 0.5) * 14);
     }
     // pillars in the cavern: a stalagmite and a stalactite that pass each other, standing off the centre line
-    const np = 3 + Math.floor(lv * 3);
+    const np = 5 + Math.floor(lv * 3);
     for (let i = 0; i < np; i++) {
       const u = 505 + (i * 120) / np + r() * 10, f = tubeFrame(c, u), R = tubeR(c, u);
       const lo = (i % 2 ? 1 : -1) * (30 + r() * 46), hh = Math.sqrt(Math.max(1, R * R - lo * lo)) * 1.03, ra = 7 + 4 * r();
@@ -249,7 +265,7 @@ const DEG = Math.PI / 180;
 export const TRIM = -Math.atan(SLOPE);          // hands off: glide parallel to the mountain
 const G_UP = 12 * DEG, G_DN = -62 * DEG, GA = 16;
 export interface Flyer { x: number; y: number; z: number; yaw: number; gamma: number; roll: number; speed: number }
-export const cruise = (k: number) => 60 + 14 * levelOf(k);
+export const cruise = (k: number) => 120 + 28 * levelOf(k);   // doubled in v0.42 (Michael: "double the speed")
 export function newFlyer(d = 0): Flyer {
   const a = lineAt(d), b = lineAt(d + 20);
   return { x: a.x, y: a.y, z: -d, yaw: Math.atan2(b.x - a.x, 20), gamma: TRIM, roll: 0, speed: cruise(sectionOf(d)) };
@@ -261,20 +277,20 @@ export function dirOf(f: Flyer, out: V3 = [0, 0, 0]): V3 {
 /** pitchIn, rollIn in -1..1; positive pitchIn pulls up. agl = height over the ground (pass 0 inside a tunnel). */
 export function stepFlyer(f: Flyer, pitchIn: number, rollIn: number, dt: number, agl: number): void {
   let gt = pitchIn >= 0 ? TRIM + pitchIn * (G_UP - TRIM) : TRIM + pitchIn * (TRIM - G_DN);
-  if (f.speed < 42) gt = Math.min(gt, lerp(TRIM - 8 * DEG, G_UP, clamp01((f.speed - 28) / 14)));   // too slow: the nose drops
+  if (f.speed < 84) gt = Math.min(gt, lerp(TRIM - 8 * DEG, G_UP, clamp01((f.speed - 56) / 28)));   // too slow: the nose drops
   gt = Math.min(gt, lerp(G_UP, TRIM - 5 * DEG, smooth(85, 125, agl)));                              // the air thins high over the slope
-  f.gamma += (gt - f.gamma) * Math.min(1, 4.5 * dt);
-  f.roll += (clamp(rollIn, -1, 1) * 1.15 - f.roll) * Math.min(1, 6 * dt);
-  f.yaw += Math.sin(f.roll) * 1.35 * dt;
+  f.gamma += (gt - f.gamma) * Math.min(1, 6 * dt);
+  f.roll += (clamp(rollIn, -1, 1) * 1.15 - f.roll) * Math.min(1, 8 * dt);
+  f.yaw += Math.sin(f.roll) * 1.7 * dt;
   { const d = -f.z, h = Math.atan2(centreX(d + 10) - centreX(d - 10), 20); f.yaw = clamp(f.yaw, h - 1.2, h + 1.2); }   // no turning back up the mountain
   const vt = cruise(sectionOf(-f.z)), drag = (GA * Math.sin(-TRIM)) / (vt * vt);
-  f.speed = clamp(f.speed + (-GA * Math.sin(f.gamma) - drag * f.speed * f.speed * (1 + 0.25 * Math.abs(Math.sin(f.roll)))) * dt, 22, 130);
+  f.speed = clamp(f.speed + (-GA * Math.sin(f.gamma) - drag * f.speed * f.speed * (1 + 0.25 * Math.abs(Math.sin(f.roll)))) * dt, 44, 260);
   const cg = Math.cos(f.gamma);
   f.x += Math.sin(f.yaw) * cg * f.speed * dt; f.y += Math.sin(f.gamma) * f.speed * dt; f.z -= Math.cos(f.yaw) * cg * f.speed * dt;
 }
 /** Stick inputs that follow the guide line (the title screen's demo flight, and the tests' proof that the course can be flown). */
 export function autopilot(f: Flyer): { pitch: number; roll: number } {
-  const d = -f.z, look = Math.max(30, f.speed * 0.5), a = lineAt(d + look);
+  const d = -f.z, look = Math.max(40, f.speed * 0.4), a = lineAt(d + look);
   let dyaw = Math.atan2(a.x - f.x, look) - f.yaw;
   while (dyaw > Math.PI) dyaw -= 2 * Math.PI; while (dyaw < -Math.PI) dyaw += 2 * Math.PI;
   const g = Math.atan2(a.y - f.y, look);
